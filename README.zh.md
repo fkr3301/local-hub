@@ -1,0 +1,103 @@
+# local-hub
+
+**把本机所有 AI 编程 agent 的会话，画在一张只读的画布上。**
+
+DSH、Codex、Qoder、WorkBuddy 本来就会把对话写到磁盘。`local-hub` 只读这些文件——不写、不注入、不改它们的状态——然后把结果画成一块看板：一个平台一条主干，一次会话一张卡片，每一步执行一个分支。
+
+![画布预览](docs/preview.svg)
+
+## 它解决什么
+
+同时开几个 agent 工作时，你会在标签页之间来回找：到底谁还在跑、谁上一轮被打断了、哪个问题问了没人回。`local-hub` 用一块屏回答这件事，外加一个红色数字。
+
+- **主干 + 分支**：平台自上而下分层，会话是卡片，执行链（开始 → 工具 → 结果 → 消息 → 完成）是连起来的节点。
+- **需要关注**：中断/失败、被阻塞、停滞、未完成，都会带红/橙角标，最严重的排最前，浏览器标签标题直接显示数量。
+- **真·推送**：`fs.watch` 监听数据目录 + SSE 推送，新消息通常 1 秒内出现；页头显示 `● 实时`，断线自动退回轮询。
+- **接自己的 agent**：任意 JSONL / JSON 转录，或另一台 `local-hub`，都能变成一条新主干。
+- **零依赖**：纯 Node，无构建、无框架。
+
+## 快速开始
+
+需要 **Node.js ≥ 22.5**（读写 Codex / WorkBuddy 用的 `node:sqlite`）。不需要 `npm install`。
+
+```sh
+node server.mjs        # 打开 http://127.0.0.1:7801
+```
+
+- Windows：双击 `start.cmd`（有窗口、能看日志）或 `run-hidden.vbs`（后台，日志进 `hub.log`）。
+- macOS / Linux：`./start.sh`。
+
+| 环境变量 | 默认 | 含义 |
+|---|---|---|
+| `LOCAL_HUB_PORT` | `7801` | 端口（只绑 `127.0.0.1`） |
+| `CODEX_HOME` / `QODER_HOME` / `WORKBUDDY_HOME` / `DSH_HOME` | `~/.codex` … | 数据根目录 |
+| `DSH_HUB_URL` | `http://127.0.0.1:52749` | DSH Agent 工作台接口 |
+| `LOCAL_HUB_SOURCES` | `./sources.json` | 自定义来源清单 |
+
+## 它读什么
+
+| 平台 | 数据来源 | 粒度 |
+|---|---|---|
+| **DSH** | 运行中 DSH 的 `/api/workbench/snapshot`；插件不在线时退回 `~/.dsh/sessions/**/*.zstd` | agent、轮次、团队任务 |
+| **Codex** | `~/.codex/sessions/年/月/日/rollout-*.jsonl` + `codex.db`（`local_thread_catalog`、`active_chat_turns`） | 消息、工具、token |
+| **Qoder** | `~/.qoder-cn/projects/*/<sessionId>.jsonl` + `tasks/<id>/*.json` | 消息、计划项 |
+| **WorkBuddy** | `~/.workbuddy/workbuddy.db`（只读）+ `traces/**/*.jsonl` | 会话元数据、用量、实时 trace |
+| **自定义** | 你声明的任意文件 | 文件里有什么就显示什么 |
+
+SQLite 一律 `readOnly: true`，JSONL 只读，不改任何平台的文件。
+
+## 接自己的 agent
+
+页面点 **「＋ 来源」**，或把 `examples/sources.example.json` 复制成 `sources.json` 再改：
+
+```json
+{
+  "version": 1,
+  "sources": [
+    { "id": "my-agent", "label": "我的助手", "type": "jsonl", "path": "D:\\agent\\logs\\*.jsonl" },
+    { "id": "other-pc", "label": "另一台机器", "type": "hub", "url": "http://192.168.1.9:7801" }
+  ]
+}
+```
+
+- `jsonl`：一个文件 = 一个会话；字段自动识别（时间 `time|timestamp|ts|at`、角色 `role|type|event|kind`、正文 `text|content|message|delta|output`），带 BOM 也能读。
+- `json`：单个文件，内容为数组 / `{messages:[]}` / `{events:[]}`。
+- `hub`：合并另一个 local-hub，详情走代理；请求带 `?nocustom=1`，两个集线器不会互相递归。
+
+「自动发现」会扫 Claude Code、Cursor、Continue、Gemini CLI、Aider 的目录，点一下自动填路径。
+
+## 接口
+
+| 路由 | 作用 |
+|---|---|
+| `GET /api/sessions[?platform=&nocustom=1]` | 会话列表 + 每平台计数 + `attention` |
+| `GET /api/session?platform=&id=` | 单个会话 + 最近事件 |
+| `GET /api/attention` | 只看需要处理的会话 |
+| `GET /api/stream` | SSE，内容变化时推送 `event: sessions` |
+| `GET/POST/DELETE /api/sources` | 管理自定义来源 |
+| `GET /api/detect` | 本机可接入的对话目录候选 |
+| `GET/POST /api/config`、`GET/POST /api/backup` | 备份目录与 `sources.json` 快照 |
+
+## 安全模型
+
+- 只监听 `127.0.0.1`，**没有鉴权**——不要把它暴露到网络。
+- 只读：SQLite `readOnly`、文件只读打开、远程 hub 只用 `GET`。
+- 自定义来源与备份只写仓库内的 `sources.json`、`config.json`、`backups/`。
+- 这三个文件含本机路径，已加入 `.gitignore`。
+
+## 限制
+
+- **不是逐字流**：平台在一条消息完成时才落盘，通常 0.5–2 秒延迟。
+- **WorkBuddy 没有对话正文**：只读元数据、用量与 trace。
+- **私有格式会变**：认不出的记录原样显示类型名，不会让整页崩。
+- **每次变化全量重建**：Qoder 最重（约 0.75s），按平台增量重建在路线图里。
+
+## 路线
+
+见 [ROADMAP.md](ROADMAP.md)：AI 自动识别字段映射、配置备份、跨机 hub 鉴权三条决策与触发条件。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。
+
+English: [README.md](README.md)

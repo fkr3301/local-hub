@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "sources": [
+    {
+      "id": "my-agent",
+      "label": "My agent",
+      "type": "jsonl",
+      "path": "D:\\agent\\logs\\*.jsonl"
+    },
+    {
+      "id": "export-json",
+      "label": "Exported chat",
+      "type": "json",
+      "path": "C:\\Users\\me\\Downloads\\chat.json"
+    },
+    {
+      "id": "other-pc",
+      "label": "Other PC",
+      "type": "hub",
+      "url": "http://192.168.1.9:7801"
+    }
+  ]
+}

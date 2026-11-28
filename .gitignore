@@ -1,6 +1,12 @@
-﻿hub.log
-node_modules/
+﻿# local data / config (contains machine paths)
+hub.log
 *.log
+node_modules/
 sources.json
 config.json
 backups/
+
+# OS noise
+.DS_Store
+Thumbs.db
+desktop.ini

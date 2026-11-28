@@ -1,10 +1,41 @@
 {
   "name": "local-hub",
-  "version": "0.1.0",
-  "private": true,
+  "version": "1.0.0",
+  "private": false,
   "type": "module",
-  "description": "Read-only local aggregator for AI coding platforms (Codex first): one page to watch sessions, turns and completion.",
+  "description": "Read-only local dashboard for AI coding agent sessions (DSH, Codex, Qoder, WorkBuddy, plus your own JSONL/JSON transcripts).",
+  "keywords": [
+    "ai-agents",
+    "codex",
+    "qoder",
+    "workbuddy",
+    "deepseek-harness",
+    "dashboard",
+    "local-first",
+    "read-only"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5"
+  },
   "scripts": {
-    "start": "node server.mjs"
-  }
+    "start": "node server.mjs",
+    "check": "node --check server.mjs && node --check adapters/codex.mjs && node --check adapters/qoder.mjs && node --check adapters/workbuddy.mjs && node --check adapters/dsh.mjs && node --check adapters/custom.mjs && node --check lib/attention.mjs"
+  },
+  "files": [
+    "server.mjs",
+    "adapters",
+    "lib",
+    "public",
+    "docs",
+    "examples",
+    "start.cmd",
+    "start.sh",
+    "run-hidden.vbs",
+    "README.md",
+    "README.zh.md",
+    "ROADMAP.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ]
 }

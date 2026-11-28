@@ -1,0 +1,39 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Syntax check
+        run: npm run check
+
+      - name: Boot the hub and hit every public route
+        run: |
+          node server.mjs &
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:7801/api/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:7801/api/health
+          curl -fsS http://127.0.0.1:7801/api/platforms > /dev/null
+          curl -fsS http://127.0.0.1:7801/api/sessions  > /dev/null
+          curl -fsS http://127.0.0.1:7801/api/attention > /dev/null
+          curl -fsS http://127.0.0.1:7801/api/sources   > /dev/null
+          curl -fsS http://127.0.0.1:7801/api/detect    > /dev/null
+          curl -fsS http://127.0.0.1:7801/ | grep -q "本地集线器"
+          echo "routes ok"

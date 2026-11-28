@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to `local-hub`. Dates are local (Asia/Shanghai).
+
+## v1.0.0 — 2026-11-29
+
+First shareable release.
+
+- Bilingual documentation (`README.md`, `README.zh.md`), MIT license, CI smoke test,
+  example configuration files, cross-platform start scripts, canvas preview SVG.
+- `start.cmd` no longer hardcodes a Node path; `start.sh` added for macOS/Linux.
+
+## v0.6.0 — 2026-11-29
+
+- Config snapshots: every source add/remove writes `backups/sources-<timestamp>.json`
+  (keeps the newest 20) and mirrors one copy into an optional cloud folder.
+- `GET/POST /api/config`, `GET/POST /api/backup`; backup controls in the source dialog.
+- `ROADMAP.md` recording three decisions: AI-assisted field mapping (deferred),
+  config backup (done), hub authentication (only when productized / multi-machine).
+
+## v0.5.0 — 2026-11-29
+
+- Custom sources: `jsonl`, `json` and `hub` (proxy to another local-hub), each one a
+  new trunk; event fields auto-detected; BOM tolerated.
+- `＋ source` dialog with add/remove, plus `GET /api/detect` suggestions for
+  Claude Code / Cursor / Continue / Gemini CLI / Aider folders.
+- `?nocustom=1` recursion guard for hub sources.
+
+## v0.4.0 — 2026-11-29
+
+- `fs.watch` on every adapter's data roots, 500 ms debounce, content-hash dedupe.
+- `GET /api/stream` Server-Sent Events; page shows `● live` and falls back to polling.
+- Removed the fixed 4-second full broadcast that made idle pages re-render.
+
+## v0.3.0 — 2026-11-29
+
+- “Needs attention”: `failed / blocked / stale / unfinished` levels with per-platform
+  rules, sorted worst-first, red chip, card badge, reason list, page-title counter.
+- `GET /api/attention`.
+
+## v0.2.0 — 2026-11-29
+
+- Read-only hub for DSH, Codex, Qoder and WorkBuddy.
+- Canvas view: platform trunks → session cards → execution-chain nodes.
+- Filters (platform, status, search), per-platform row cap, detail drawer.
