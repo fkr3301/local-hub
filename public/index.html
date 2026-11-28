@@ -106,6 +106,7 @@
     <option value="all">显示全部</option>
   </select>
   <button class="plain" id="refresh">刷新</button>
+  <span class="stat" id="live">连接中…</span>
   <span class="stat" id="stamp"></span>
 </header>
 <main>
@@ -120,6 +121,7 @@ const detailEl = document.getElementById('detail')
 const chipsEl = document.getElementById('chips')
 const countsEl = document.getElementById('counts')
 const stampEl = document.getElementById('stamp')
+const liveEl = document.getElementById('live')
 const qEl = document.getElementById('q')
 const filterEl = document.getElementById('filter')
 const densityEl = document.getElementById('density')
@@ -149,6 +151,7 @@ let platformFilter = 'all'
 let selected = null
 let selectedPlatform = 'dsh'
 let lastError = null
+let live = false
 let detailHtml = ''
 
 function rel(ms) {
@@ -334,24 +337,59 @@ function showBanner(text) {
   if (button) button.addEventListener('click', () => loadList())
 }
 
+/** Apply one snapshot coming from SSE or the polling fallback. */
+function applyData(data) {
+  sessions = data.sessions ?? []
+  platforms = data.platforms ?? []
+  counts = data.counts ?? {}
+  attentionCount = data.attentionCount ?? sessions.filter((s) => s.attention).length
+  document.title = attentionCount > 0 ? `(${attentionCount}) 本地集线器` : '本地集线器'
+  lastError = null
+  bannerEl.style.display = 'none'
+  renderChips()
+  render()
+}
+
 async function loadList() {
   try {
     const response = await fetch(`${API}/api/sessions`, { cache: 'no-store' })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    const data = await response.json()
-    sessions = data.sessions ?? []
-    platforms = data.platforms ?? []
-    counts = data.counts ?? {}
-    attentionCount = data.attentionCount ?? (sessions.filter((s) => s.attention).length)
-    document.title = attentionCount > 0 ? `(${attentionCount}) 本地集线器` : '本地集线器'
-    lastError = null
-    bannerEl.style.display = 'none'
-    renderChips()
+    applyData(await response.json())
   } catch (error) {
     lastError = error && error.message ? error.message : String(error)
     showBanner(lastError)
+    render()
   }
-  render()
+}
+
+/** Push updates over SSE; fall back to polling when the stream is down. */
+function connectStream() {
+  if (typeof EventSource !== 'function') {
+    liveEl.textContent = '○ 轮询'
+    liveEl.style.color = 'var(--warn)'
+    return
+  }
+  const source = new EventSource(`${API}/api/stream`)
+  source.addEventListener('open', () => {
+    live = true
+    liveEl.textContent = '● 实时'
+    liveEl.style.color = 'var(--ok)'
+  })
+  source.addEventListener('sessions', (event) => {
+    live = true
+    liveEl.textContent = '● 实时'
+    liveEl.style.color = 'var(--ok)'
+    try {
+      applyData(JSON.parse(event.data))
+    } catch {
+      /* ignore one malformed frame */
+    }
+  })
+  source.addEventListener('error', () => {
+    live = false
+    liveEl.textContent = '○ 轮询（实时连接断开）'
+    liveEl.style.color = 'var(--warn)'
+  })
 }
 
 async function loadDetail() {
@@ -386,7 +424,8 @@ window.addEventListener('resize', render)
 renderChips()
 render()
 loadList()
-setInterval(() => { if (!document.hidden) loadList() }, POLL)
+connectStream()
+setInterval(() => { if (!document.hidden && !live) loadList() }, 15000)
 </script>
 </body>
 </html>

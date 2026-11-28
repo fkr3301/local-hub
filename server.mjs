@@ -6,6 +6,7 @@
  */
 import http from 'node:http'
 import { readFile } from 'node:fs/promises'
+import { watch } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { codexAdapter } from './adapters/codex.mjs'
@@ -20,6 +21,76 @@ const STARTED_AT = Date.now()
 
 /** Registered adapters. Add one import and one entry to cover another platform. */
 const adapters = [dshAdapter, codexAdapter, qoderAdapter, workbuddyAdapter]
+
+/* ------------------------------------------------------------------ live push */
+
+/** Open `/api/stream` responses. */
+const streamClients = new Set()
+let pendingBuild = null
+let building = false
+let dirty = false
+let lastSignature = ''
+
+/** Send one snapshot to every connected page. */
+function broadcast(payload) {
+  const frame = `event: sessions\ndata: ${JSON.stringify(payload)}\n\n`
+  for (const client of streamClients) {
+    try {
+      client.write(frame)
+    } catch {
+      streamClients.delete(client)
+    }
+  }
+}
+
+/** Rebuild the snapshot and push it when the content actually changed. */
+async function refreshAndPush() {
+  if (building) {
+    dirty = true
+    return
+  }
+  building = true
+  try {
+    const payload = await listAll()
+    const { at: _at, ...rest } = payload
+    const signature = JSON.stringify(rest)
+    if (signature !== lastSignature) {
+      lastSignature = signature
+      broadcast(payload)
+    }
+  } catch {
+    /* a failed build keeps the previous snapshot on screen */
+  } finally {
+    building = false
+    if (dirty) {
+      dirty = false
+      setTimeout(() => { void refreshAndPush() }, 200).unref?.()
+    }
+  }
+}
+
+/** Debounced rebuild after a filesystem change. */
+function schedule() {
+  if (pendingBuild !== null) return
+  pendingBuild = setTimeout(() => {
+    pendingBuild = null
+    void refreshAndPush()
+  }, 500)
+  pendingBuild.unref?.()
+}
+
+/** Watch every adapter's data roots read-only. */
+function startWatchers() {
+  for (const adapter of adapters) {
+    for (const target of adapter.watchPaths ?? []) {
+      try {
+        watch(target, { recursive: true, persistent: false }, () => schedule())
+      } catch (error) {
+        console.log(`local-hub: watch skipped ${target} (${error instanceof Error ? error.message : String(error)})`)
+      }
+    }
+  }
+}
 
 /** Read one local file as text. */
 async function readAsset(name) {
@@ -123,6 +194,40 @@ async function handle(request, response) {
     sendJson(response, 200, { at: all.at, count: all.attentionCount, items: all.attention })
     return
   }
+  if (route === '/api/stream') {
+    response.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-store',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    })
+    response.write(': connected\n\n')
+    streamClients.add(response)
+    const ping = setInterval(() => {
+      try {
+        response.write(': ping\n\n')
+      } catch {
+        /* the page is gone; close() cleans up */
+      }
+    }, 20000)
+    ping.unref?.()
+    const close = () => {
+      clearInterval(ping)
+      streamClients.delete(response)
+    }
+    request.on('close', close)
+    response.on('close', close)
+    listAll()
+      .then((payload) => {
+        try {
+          response.write(`event: sessions\ndata: ${JSON.stringify(payload)}\n\n`)
+        } catch {
+          /* closed before the first frame */
+        }
+      })
+      .catch(() => {})
+    return
+  }
   if (route === '/api/sessions') {
     sendJson(response, 200, await listAll(url.searchParams.get('platform') ?? ''))
     return
@@ -148,4 +253,7 @@ async function handle(request, response) {
 
 server.listen(PORT, HOST, () => {
   console.log(`local-hub listening on http://${HOST}:${PORT}`)
+  startWatchers()
+  // A slow tick keeps DSH liveness fresh even when nothing on disk changes.
+  setInterval(() => { void refreshAndPush() }, 4000).unref?.()
 })

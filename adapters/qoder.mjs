@@ -242,6 +242,7 @@ function statusOf(plan, mtimeMs, now) {
 export const qoderAdapter = {
   id: 'qoder',
   label: 'Qoder',
+  watchPaths: [PROJECTS, TASKS],
 
   /** Is Qoder installed for this user. */
   async probe() {

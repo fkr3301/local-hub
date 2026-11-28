@@ -136,7 +136,7 @@ function fromRoot(root, disk, snapshotAt, now) {
     model: null,
     branch: null,
     createdAt: root.createdAt ?? null,
-    updatedAt: running ? snapshotAt : (file?.mtimeMs ?? root.createdAt ?? null),
+    updatedAt: file?.mtimeMs ?? root.createdAt ?? null,
     status,
     runningSince: null,
     counters: {
@@ -173,6 +173,7 @@ function fromRoot(root, disk, snapshotAt, now) {
 export const dshAdapter = {
   id: 'dsh',
   label: 'DSH',
+  watchPaths: [SESSIONS],
 
   /** Is the DSH workbench API up, and are session logs present. */
   async probe() {

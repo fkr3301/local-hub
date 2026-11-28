@@ -409,6 +409,7 @@ function toSession(threadId, catalogRow, parsed, file, now, activeAt) {
 export const codexAdapter = {
   id: 'codex',
   label: 'Codex',
+  watchPaths: [SESSIONS_DIR, path.join(ROOT, 'sqlite')],
 
   /** Is Codex installed for this user, and is its database readable. */
   async probe() {

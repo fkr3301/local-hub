@@ -178,6 +178,7 @@ async function liveTraces(now) {
 export const workbuddyAdapter = {
   id: 'workbuddy',
   label: 'WorkBuddy',
+  watchPaths: [ROOT],
 
   /** Is WorkBuddy installed for this user and is its database readable. */
   async probe() {
