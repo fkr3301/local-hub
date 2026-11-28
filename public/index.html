@@ -24,6 +24,15 @@
   .chips { display: flex; gap: 6px; flex-wrap: wrap; }
   .chip-btn { height: 27px; padding: 0 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--dim); font-size: 12px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
   .chip-btn[data-on="true"] { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .chip-btn[data-alert="true"] { border-color: var(--err); color: var(--err); }
+  .chip-btn[data-alert="true"][data-on="true"] { background: color-mix(in srgb, var(--err) 14%, transparent); }
+  .card[data-attention="failed"] { border-color: color-mix(in srgb, var(--err) 65%, var(--line)); }
+  .card[data-attention="blocked"], .card[data-attention="stale"], .card[data-attention="unfinished"] { border-color: color-mix(in srgb, var(--warn) 60%, var(--line)); }
+  .badge-alert { flex: none; margin-left: auto; padding: 0 5px; border-radius: 5px; font-size: 10.5px; line-height: 16px; color: var(--err); border: 1px solid color-mix(in srgb, var(--err) 45%, var(--line)); }
+  .badge-alert[data-level="blocked"], .badge-alert[data-level="stale"], .badge-alert[data-level="unfinished"] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+  .reasons { margin: 8px 0 0; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--err) 45%, var(--line)); border-radius: 8px; background: var(--bg); }
+  .reasons div { font-size: 12px; color: var(--err); }
+  .reasons div[data-level="blocked"], .reasons div[data-level="stale"], .reasons div[data-level="unfinished"] { color: var(--warn); }
   .chip-btn b { font-weight: 600; font-variant-numeric: tabular-nums; }
   input[type="search"], select, button.plain {
     height: 27px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg);
@@ -116,6 +125,7 @@ const filterEl = document.getElementById('filter')
 const densityEl = document.getElementById('density')
 
 const PLATFORM = { dsh: 'DSH', codex: 'Codex', qoder: 'Qoder', workbuddy: 'WorkBuddy' }
+const LEVEL_TEXT = { failed: '中断/失败', blocked: '阻塞', stale: '停滞', unfinished: '未完成' }
 // 从文件直接打开时（file://），相对路径没有服务，指向本机集线器。
 const API = location.protocol === 'file:' ? 'http://127.0.0.1:7801' : ''
 const ORDER = ['dsh', 'codex', 'qoder', 'workbuddy']
@@ -134,6 +144,7 @@ const PAD = 16
 let sessions = []
 let platforms = []
 let counts = {}
+let attentionCount = 0
 let platformFilter = 'all'
 let selected = null
 let selectedPlatform = 'dsh'
@@ -169,7 +180,11 @@ function counterText(s) {
   return parts.join(' · ') || '—'
 }
 function matches(s) {
-  if (platformFilter !== 'all' && s.platform !== platformFilter) return false
+  if (platformFilter === 'attention') {
+    if (!s.attention) return false
+  } else if (platformFilter !== 'all' && s.platform !== platformFilter) {
+    return false
+  }
   if (filterEl.value !== 'all' && s.status !== filterEl.value) return false
   const q = qEl.value.trim().toLowerCase()
   if (q === '') return true
@@ -182,7 +197,9 @@ function groups() {
   const cap = densityEl.value === 'all' ? Infinity : 8
   const out = []
   for (const id of ORDER) {
-    const all = rows.filter((s) => s.platform === id).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+    const all = rows
+      .filter((s) => s.platform === id)
+      .sort((a, b) => (b.attention?.rank ?? 0) - (a.attention?.rank ?? 0) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
     if (all.length === 0) continue
     const running = all.filter((s) => s.status === 'running')
     const shown = [...new Map([...running, ...all].map((s) => [s.id, s])).values()].slice(0, cap)
@@ -229,13 +246,17 @@ function wirePath(wire) {
 }
 
 function renderChips() {
-  const items = [{ id: 'all', label: '全部', count: sessions.length }]
+  const items = [
+    { id: 'all', label: '全部', count: sessions.length },
+    { id: 'attention', label: '⚠ 需要关注', count: attentionCount, alert: attentionCount > 0 },
+  ]
   for (const id of ORDER) {
     const known = platforms.find((p) => p.id === id)
     items.push({ id, label: PLATFORM[id], count: counts[id] ?? 0, available: known ? known.available : false })
   }
   chipsEl.innerHTML = items.map((item) => `
-    <span class="chip-btn" data-id="${esc(item.id)}" data-on="${platformFilter === item.id}">
+    <span class="chip-btn" data-id="${esc(item.id)}" data-on="${platformFilter === item.id}"
+          data-alert="${item.alert === true}">
       ${esc(item.label)} <b>${item.count}</b>${item.available === false ? ' ⚠' : ''}
     </span>`).join('')
   for (const chip of chipsEl.querySelectorAll('.chip-btn')) {
@@ -263,11 +284,14 @@ function render() {
     const s = card.session
     parts.push(`
       <div class="card" data-id="${esc(s.id)}" data-platform="${esc(s.platform)}" data-selected="${selected === s.id}"
-           style="left:${card.x}px;top:${card.y}px;width:${CARD_W}px;height:${CARD_H}px" title="${esc(s.cwd ?? '')}">
+           data-attention="${esc(s.attention ? s.attention.level : 'none')}"
+           style="left:${card.x}px;top:${card.y}px;width:${CARD_W}px;height:${CARD_H}px"
+           title="${esc((s.attention ? s.attention.reasons.join('；') + ' — ' : '') + (s.cwd ?? ''))}">
         <div class="card-head">
           <span class="dot ${esc(s.status)}"></span>
           <span class="tag">${esc(PLATFORM[s.platform])}</span>
           <span class="name">${esc(s.title)}</span>
+          ${s.attention ? `<span class="badge-alert" data-level="${esc(s.attention.level)}">${esc(LEVEL_TEXT[s.attention.level] ?? s.attention.level)}</span>` : ''}
         </div>
         <div class="meta">${esc(counterText(s))}</div>
         <div class="meta2">${esc(LABEL[s.status] ?? s.status)} · ${rel(s.updatedAt)}${s.cwd ? ` · ${esc(s.cwd.split(/[\\/]/).filter(Boolean).slice(-1)[0] ?? '')}` : ''}</div>
@@ -318,6 +342,8 @@ async function loadList() {
     sessions = data.sessions ?? []
     platforms = data.platforms ?? []
     counts = data.counts ?? {}
+    attentionCount = data.attentionCount ?? (sessions.filter((s) => s.attention).length)
+    document.title = attentionCount > 0 ? `(${attentionCount}) 本地集线器` : '本地集线器'
     lastError = null
     bannerEl.style.display = 'none'
     renderChips()
@@ -339,6 +365,7 @@ async function loadDetail() {
     detailEl.innerHTML = `
       <h2><span class="tag">${esc(PLATFORM[selectedPlatform] ?? selectedPlatform)}</span>${esc(head.title ?? selected)}</h2>
       <div class="kv"><b>状态</b><span>${esc(LABEL[head.status] ?? head.status ?? '')}${head.model ? ` · ${esc(head.model)}` : ''}</span></div>
+      ${head.attention ? `<div class="reasons">${head.attention.reasons.map((reason) => `<div data-level="${esc(head.attention.level)}">⚠ ${esc(reason)}</div>`).join('')}</div>` : ''}
       <div class="kv"><b>目录</b><span style="overflow-wrap:anywhere">${esc(head.cwd ?? '—')}</span></div>
       <div class="kv"><b>计数</b><span>${esc(counterText(head))}</span></div>
       ${data.transcriptPath ? `<div class="kv"><b>来源</b><span style="overflow-wrap:anywhere">${esc(data.transcriptPath)}</span></div>` : ''}

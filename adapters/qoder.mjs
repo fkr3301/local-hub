@@ -8,6 +8,7 @@
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { attentionOf } from '../lib/attention.mjs'
 
 const ROOT = process.env.QODER_HOME ?? path.join(os.homedir(), '.qoder-cn')
 const PROJECTS = path.join(ROOT, 'projects')
@@ -211,6 +212,23 @@ function flowOf(items, parsed) {
   return chips
 }
 
+/** What deserves attention: failed or still-open plan items. */
+function qoderAttention(items, mtimeMs, now) {
+  const open = (items ?? []).filter((item) => item.status !== 'completed')
+  if (open.length === 0) return null
+  const failed = open.filter((item) => item.status === 'failed')
+  const quiet = now - mtimeMs > 30 * 60 * 1000
+  const reasons = []
+  let level = quiet ? 'stale' : 'unfinished'
+  if (failed.length > 0) {
+    level = 'failed'
+    reasons.push(`${failed.length} 项失败`)
+  }
+  reasons.push(`${open.length} 项未完成`)
+  if (quiet) reasons.push('30 分钟没有新写入')
+  return attentionOf(level, reasons)
+}
+
 /** Decide status from plan items and transcript freshness. */
 function statusOf(plan, mtimeMs, now) {
   const items = plan?.items ?? []
@@ -273,6 +291,7 @@ export const qoderAdapter = {
         usage: null,
         lastActivity: parsed.last,
         flow: flowOf(planItems, parsed),
+        attention: qoderAttention(planItems, parsed.mtimeMs, now),
         transcript: path.basename(entry.file),
       })
     }
@@ -321,6 +340,7 @@ export const qoderAdapter = {
           tasksDone: done,
         },
         lastActivity: parsed.last,
+        attention: qoderAttention(planItems, parsed.mtimeMs, now),
       },
       events: parsed.events,
       tasks: planItems ?? [],

@@ -9,6 +9,7 @@
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { attentionOf } from '../lib/attention.mjs'
 
 const ROOT = process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh')
 const SESSIONS = path.join(ROOT, 'sessions')
@@ -84,6 +85,35 @@ async function diskSessions() {
   return map
 }
 
+/** What deserves attention on a DSH task board. */
+function dshAttention(agents, tasks, running) {
+  const open = tasks.filter((task) => task.status !== 'completed')
+  if (open.length === 0) return null
+  const blocked = open.filter((task) => task.status === 'pending' && task.ready !== true)
+  const doing = open.filter((task) => task.status === 'in_progress')
+  const idleDoing = doing.filter((task) => !agents.some((agent) => agent.id === task.ownerId && agent.running === true))
+  const claimable = open.filter((task) => task.status === 'pending' && task.ready === true && task.ownerId === null)
+  const reasons = []
+  let level = null
+  if (blocked.length > 0) {
+    level = 'blocked'
+    reasons.push(`${blocked.length} 个任务被依赖阻塞`)
+  }
+  if (idleDoing.length > 0) {
+    level = level ?? 'stale'
+    reasons.push(`${idleDoing.length} 个进行中任务的负责人没在跑`)
+  }
+  if (claimable.length > 0) {
+    level = level ?? 'unfinished'
+    reasons.push(`${claimable.length} 个任务待认领`)
+  }
+  if (!running) {
+    level = level ?? 'unfinished'
+    reasons.push(`${open.length} 个任务未完成，当前没有 agent 在跑`)
+  }
+  return attentionOf(level, reasons)
+}
+
 /** Build one normalized row from a workbench root. */
 function fromRoot(root, disk, snapshotAt, now) {
   const agents = Array.isArray(root.agents) ? root.agents : []
@@ -136,6 +166,7 @@ function fromRoot(root, disk, snapshotAt, now) {
       })),
     ],
     liveAgents: agents.filter((agent) => agent.running === true).length,
+    attention: dshAttention(agents, tasks, running),
   }
 }
 

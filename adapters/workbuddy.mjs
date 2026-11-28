@@ -8,6 +8,7 @@
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { attentionOf } from '../lib/attention.mjs'
 
 const ROOT = process.env.WORKBUDDY_HOME ?? path.join(os.homedir(), '.workbuddy')
 const DB_PATH = path.join(ROOT, 'workbuddy.db')
@@ -85,6 +86,30 @@ function statusOf(value) {
     default:
       return 'ended'
   }
+}
+
+/** What deserves attention on one WorkBuddy session. */
+function workbuddyAttention(row, now) {
+  const status = String(row.status ?? '').toLowerCase()
+  const reasons = []
+  let level = null
+  if (status === 'error') {
+    level = 'failed'
+    reasons.push('会话状态为 error')
+  } else if (status === 'terminated') {
+    level = 'unfinished'
+    reasons.push('会话被终止，没有正常结束')
+  } else if (status === 'active') {
+    const age = now - (typeof row.updated_at === 'number' ? row.updated_at : now)
+    if (age > 20 * 60 * 1000) {
+      level = 'stale'
+      reasons.push(`标记 active，但 ${Math.round(age / 60000)} 分钟没有更新`)
+    } else {
+      level = 'unfinished'
+      reasons.push('会话仍处于 active')
+    }
+  }
+  return attentionOf(level, reasons)
 }
 
 /** Live trace starts: running traces whose file changed recently. */
@@ -220,6 +245,7 @@ export const workbuddyAdapter = {
         usage: use,
         lastActivity: null,
         flow,
+        attention: workbuddyAttention(row, now),
         liveTraces: mine,
       }
     })

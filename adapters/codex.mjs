@@ -8,6 +8,7 @@
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { attentionOf } from '../lib/attention.mjs'
 
 const ROOT = process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')
 const SESSIONS_DIR = path.join(ROOT, 'sessions')
@@ -302,6 +303,7 @@ async function parseRollout(file) {
   }
 
   transcriptCache.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, value })
+  value.mtimeMs = stat.mtimeMs
   return value
 }
 
@@ -346,6 +348,26 @@ function flowOf(parsed) {
   }))
 }
 
+/** What deserves the user's attention in one thread. */
+function codexAttention(parsed, running, now) {
+  if (parsed === null || parsed === undefined) return null
+  const reasons = []
+  let level = null
+  if (parsed.aborted === true && parsed.completed !== true) {
+    level = 'failed'
+    reasons.push('上次执行被中断（turn_aborted）')
+  }
+  if (parsed.completed !== true && (parsed.turns ?? 0) > 0 && running !== true) {
+    level = level ?? 'unfinished'
+    reasons.push('最后一轮没有收尾（没有看到 task_complete）')
+  }
+  if (running === true && typeof parsed.mtimeMs === 'number' && now - parsed.mtimeMs > 20 * 60 * 1000) {
+    level = level ?? 'stale'
+    reasons.push('标记运行中，但 20 分钟没有新写入')
+  }
+  return attentionOf(level, reasons)
+}
+
 /** Build one normalized session row. */
 function toSession(threadId, catalogRow, parsed, file, now, activeAt) {
   const updatedAt = Math.max(
@@ -358,6 +380,7 @@ function toSession(threadId, catalogRow, parsed, file, now, activeAt) {
     (typeof catalogRow?.cwd === 'string' ? path.basename(catalogRow.cwd) : null) ??
     (parsed?.meta?.cwd ? path.basename(parsed.meta.cwd) : null) ??
     `codex-${threadId.slice(0, 8)}`
+  const status = statusOf({ activeAt, parsed, updatedAt, now })
   return {
     platform: 'codex',
     id: threadId,
@@ -367,7 +390,7 @@ function toSession(threadId, catalogRow, parsed, file, now, activeAt) {
     branch: catalogRow?.branch ?? null,
     createdAt: catalogRow?.createdAt ?? parsed?.meta?.startedAt ?? null,
     updatedAt: updatedAt === 0 ? null : updatedAt,
-    status: statusOf({ activeAt, parsed, updatedAt, now }),
+    status,
     runningSince: activeAt ?? null,
     counters: {
       turns: parsed?.turns ?? 0,
@@ -378,6 +401,7 @@ function toSession(threadId, catalogRow, parsed, file, now, activeAt) {
     usage: parsed?.usage ?? null,
     lastActivity: parsed?.last ?? null,
     flow: flowOf(parsed),
+    attention: codexAttention(parsed, status === 'running', now),
     transcript: file === undefined ? null : path.basename(file),
   }
 }

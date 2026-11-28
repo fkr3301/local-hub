@@ -66,10 +66,22 @@ async function listAll(onlyPlatform = '') {
     }
     platforms[platforms.length - 1].ms = Date.now() - started
   }
-  rows.sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
+  const rank = (session) => session?.attention?.rank ?? 0
+  rows.sort((left, right) => rank(right) - rank(left) || (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
   const counts = {}
   for (const row of rows) counts[row.platform] = (counts[row.platform] ?? 0) + 1
-  return { at: Date.now(), platforms, counts, sessions: rows }
+  const attention = rows
+    .filter((row) => row.attention !== null && row.attention !== undefined)
+    .map((row) => ({
+      platform: row.platform,
+      id: row.id,
+      title: row.title,
+      level: row.attention.level,
+      reasons: row.attention.reasons,
+      updatedAt: row.updatedAt ?? null,
+      status: row.status,
+    }))
+  return { at: Date.now(), platforms, counts, attentionCount: attention.length, attention, sessions: rows }
 }
 
 /** Start the HTTP server. */
@@ -104,6 +116,11 @@ async function handle(request, response) {
     const platforms = []
     for (const adapter of adapters) platforms.push({ id: adapter.id, label: adapter.label, ...(await adapter.probe()) })
     sendJson(response, 200, { platforms })
+    return
+  }
+  if (route === '/api/attention') {
+    const all = await listAll()
+    sendJson(response, 200, { at: all.at, count: all.attentionCount, items: all.attention })
     return
   }
   if (route === '/api/sessions') {

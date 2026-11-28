@@ -40,8 +40,26 @@ DSH 的接口地址：`DSH_HUB_URL`（默认 `http://127.0.0.1:52749`）。
   - DSH：agent（运行中/已收工 · 轮次）+ 团队任务
   - WorkBuddy：token 用量、实时 trace
 - 顶部平台胶囊（全部 / DSH 3 / Codex 11 / Qoder 17 / WorkBuddy 46）、状态筛选、搜索、每平台条数上限（默认 8，可切「显示全部」）。
+- **「⚠ 需要关注」**：一眼看到没做完或被打断的活。红色胶囊显示总数，点一下只看这些；卡片上带 `中断/失败`、`阻塞`、`停滞`、`未完成` 角标，鼠标悬停看原因，点开抽屉顶部有完整原因列表。标签标题也会变成 `(N) 本地集线器`。
 - 点卡片或任意流程节点 → 右侧显示该会话的逐条执行记录。
 - 每 5 秒自动刷新（标签页隐藏时暂停）。
+
+### 什么会被判为「需要关注」
+
+| 平台 | 判据 | 级别 |
+|---|---|---|
+| Codex | 最后一轮以 `turn_aborted` 收尾 | `failed` 中断/失败 |
+| Codex | 有轮次但没有 `task_complete`，且已不在运行 | `unfinished` 未完成 |
+| Codex | 标记运行中，但 20 分钟没有新写入 | `stale` 停滞 |
+| Qoder | 计划项里有 `failed` | `failed` |
+| Qoder | 计划项未全部 `completed`（30 分钟无写入升级为 `stale`） | `unfinished` |
+| DSH | 任务被依赖阻塞（pending 且 ready=false） | `blocked` 阻塞 |
+| DSH | 进行中任务的负责人没在跑 | `stale` |
+| DSH | 有任务待认领 / 会话已停但任务没做完 | `unfinished` |
+| WorkBuddy | 会话 `error` / `terminated` | `failed` / `unfinished` |
+| WorkBuddy | `active` 但 20 分钟无更新（否则算未完成） | `stale` / `unfinished` |
+
+排序规则：级别越高越靠前（failed > blocked > stale > unfinished），同级别按最后活动时间。
 
 ## API
 
@@ -50,7 +68,8 @@ DSH 的接口地址：`DSH_HUB_URL`（默认 `http://127.0.0.1:52749`）。
 | `GET /` | 页面 |
 | `GET /api/health` | 存活与端口 |
 | `GET /api/platforms` | 各适配器是否可用、数据根目录、诊断细节 |
-| `GET /api/sessions[?platform=codex]` | 所有平台（或单个平台）的会话列表 + 每平台计数 |
+| `GET /api/sessions[?platform=codex]` | 所有平台（或单个平台）的会话列表 + 每平台计数 + `attentionCount` / `attention` |
+| `GET /api/attention` | 只返回需要关注的会话：`{ count, items: [{ platform, id, title, level, reasons, updatedAt }] }` |
 | `GET /api/session?platform=<id>&id=<sessionId>` | 单个会话 + 最近事件 |
 
 统一会话结构（节选）：
