@@ -1,0 +1,10 @@
+{
+  "name": "local-hub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read-only local aggregator for AI coding platforms (Codex first): one page to watch sessions, turns and completion.",
+  "scripts": {
+    "start": "node server.mjs"
+  }
+}

@@ -1,0 +1,149 @@
+# local-hub
+
+一个**只读**的本地集线器：把本机上各家 AI 编程平台的执行过程汇总到一张页面。已接入 **DSH、Codex、Qoder、WorkBuddy** 四家，全部实测跑通。
+
+> 它只读文件（SQLite 一律 `readOnly`）、只监听 `127.0.0.1`、不往任何平台的目录写东西，也不接管它们的状态。
+
+## 实测（这台机器）
+
+| 平台 | 会话数 | 适配器耗时 | 数据来源 |
+|---|---:|---:|---|
+| DSH | 3 | 93ms | `http://127.0.0.1:52749/api/workbench/snapshot`（DSH 未运行时退回磁盘日志） |
+| Codex | 11 | 233ms | `~/.codex/sessions/**/rollout-*.jsonl` + `~/.codex/sqlite/codex.db` |
+| Qoder | 17 | 749ms | `~/.qoder-cn/projects/*/<sessionId>.jsonl` + `~/.qoder-cn/tasks/<id>/*.json` |
+| WorkBuddy | 46 | 108ms | `~/.workbuddy/workbuddy.db` + `~/.workbuddy/traces/**/*.jsonl` |
+
+合计 **77 个会话**；冷启动首屏约 1.3s，暖缓存约 0.3s。
+
+## 快速开始
+
+```powershell
+# 双击 start.cmd 也行：它会起服务并打开浏览器
+node server.mjs        # 或 npm start
+```
+
+启动后打开 <http://127.0.0.1:7801>。
+
+换端口：`$env:LOCAL_HUB_PORT = 7811; node server.mjs`。
+换数据根目录：`CODEX_HOME` / `QODER_HOME` / `WORKBUDDY_HOME` / `DSH_HOME`；
+DSH 的接口地址：`DSH_HUB_URL`（默认 `http://127.0.0.1:52749`）。
+
+## 页面能做什么
+
+页面是一条**分层主干 + 分支**的画布，不是表格：
+
+- **四条平台主干**自上而下：DSH / Codex / Qoder / WorkBuddy，每条主干头上有总数与在跑数，中间一条细分隔线。
+- 主干上挂着**会话卡片**（分支）：状态点、平台标签、标题、计数、状态与最后活动时间。
+- 卡片右侧是**流程节点**：由虚线串起来的一条链，就是这次执行的过程。节点内容按平台给：
+  - Codex：`开始 → 工具 → 结果 → 消息 → 完成`
+  - Qoder：计划项（完成/进行/待办）或最近几条对话
+  - DSH：agent（运行中/已收工 · 轮次）+ 团队任务
+  - WorkBuddy：token 用量、实时 trace
+- 顶部平台胶囊（全部 / DSH 3 / Codex 11 / Qoder 17 / WorkBuddy 46）、状态筛选、搜索、每平台条数上限（默认 8，可切「显示全部」）。
+- 点卡片或任意流程节点 → 右侧显示该会话的逐条执行记录。
+- 每 5 秒自动刷新（标签页隐藏时暂停）。
+
+## API
+
+| 路由 | 说明 |
+|---|---|
+| `GET /` | 页面 |
+| `GET /api/health` | 存活与端口 |
+| `GET /api/platforms` | 各适配器是否可用、数据根目录、诊断细节 |
+| `GET /api/sessions[?platform=codex]` | 所有平台（或单个平台）的会话列表 + 每平台计数 |
+| `GET /api/session?platform=<id>&id=<sessionId>` | 单个会话 + 最近事件 |
+
+统一会话结构（节选）：
+
+```json
+{
+  "platform": "codex",
+  "id": "01a1f989-…",
+  "title": "帮我看一下我的 multism 四人表决器有什么问题",
+  "cwd": "C:\\Users\\24451\\Documents\\Codex\\2026-11-20\\new-chat",
+  "status": "completed",
+  "updatedAt": 1793000000000,
+  "counters": { "turns": 2, "tools": 21, "messages": 4, "events": 162 },
+  "usage": { "input_tokens": 1073954, "cached_input_tokens": 1013632, "output_tokens": 4065 },
+  "lastActivity": { "at": 1793000000000, "kind": "turn-end", "text": "执行完成" }
+}
+```
+
+## 各平台适配器读什么
+
+### DSH（`adapters/dsh.mjs`）
+
+优先调运行中 DSH 里 Agent 工作台插件的接口：`/api/workbench/snapshot`（roots、agents、team tasks）与 `/api/workbench/detail?id=`（最近输出）。DSH 没开或接口不可用时，退回扫描 `~/.dsh/sessions/<工作区>/<sessionId>/session.v4.jsonl.zstd` 的 mtime/size，只用文件名与时间给出一行。
+状态：任一 agent 在跑 → `running`；所有任务完成 → `completed`；5 分钟内有写入 → `recent`；其余 `ended`。
+
+### Qoder（`adapters/qoder.mjs`）
+
+`projects/<encoded-cwd>/<sessionId>.jsonl` 是对话转录：`workspace-directories` 给目录、`runtime-config` 给模型、`last-prompt` 给标题、`user`/`assistant` 给消息与工具调用数。`tasks/<sessionId>/*.json` 是计划项（`subject/status/blockedBy`），有 `in_progress` 即判为运行中，全部 `completed` 判为已完成。
+
+### WorkBuddy（`adapters/workbuddy.mjs`）
+
+`workbuddy.db` 只读：`sessions`（标题、目录、状态、时间、模型）、`session_usage`（已用 tokens / 上下文大小）、`automation_runs`（自动化执行结果）。`traces/<pid>/*.jsonl` 的 `trace_start` 提供实时 trace（`status: running`、span、token），10 分钟内有更新的才算活着（避免崩溃进程的僵尸 trace）。
+
+### Codex（`adapters/codex.mjs`）
+
+| 数据 | 来源 | 用途 |
+|---|---|---|
+| 转录 | `~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl` | 轮次、工具、消息、最后动作、事件时间线 |
+| 会话目录表 | `~/.codex/sqlite/codex.db` → `local_thread_catalog` | 标题、工作目录、模型、创建/更新时间 |
+| 活跃轮次 | 同一数据库 → `active_chat_turns`（`observed_at_ms`） | 判定“运行中” |
+
+数据库一律 `readOnly: true` 打开；读失败就降级为“只看转录”，不影响页面。
+
+事件字段映射（`rollout` 每行 `{timestamp, ordinal, type, payload}`）：
+
+| 原始 | kind | 文本 |
+|---|---|---|
+| `session_meta` | `session` | 会话开始 |
+| `turn_context` | `turn` | 轮次 + cwd |
+| `event_msg`/`task_started` | `turn-start` | 开始执行 |
+| `event_msg`/`task_complete` | `turn-end` | 执行完成 |
+| `event_msg`/`turn_aborted` | `abort` | 轮次中断 |
+| `event_msg`/`token_count` | `usage` | 输入/缓存/输出/合计 tokens |
+| `response_item`/`message` | `message` | `你：…` / `助手：…`（system/developer 记为 `instructions`） |
+| `response_item`/`function_call`·`custom_tool_call` | `tool` | 工具名 + 参数 |
+| `response_item`/`*_output` | `tool-result` | 结果片段 |
+| `response_item`/`reasoning` | `reasoning` | 思考片段 |
+
+状态判定顺序：
+
+1. `active_chat_turns` 里该线程的 `observed_at_ms` 在 30 分钟内 → `running`
+2. 最后一个轮次以 `turn_aborted` 结束且未完成 → `failed`
+3. 已出现 `task_complete` → `completed`
+4. 10 分钟内有写入 → `recent`
+5. 其余 → `ended`
+
+## 目录结构
+
+```
+local-hub/
+  server.mjs              无依赖 HTTP 服务 + 路由 + 适配器编排
+  adapters/dsh.mjs        DSH：优先调 Agent 工作台接口，退回磁盘日志
+  adapters/codex.mjs      Codex：rollout 转录解析 + sqlite 只读（catalog/active turns）
+  adapters/qoder.mjs      Qoder：projects 转录 + tasks 计划项
+  adapters/workbuddy.mjs  WorkBuddy：sqlite 只读 + traces 实时 trace
+  public/index.html       单页界面（无构建、无 CDN）
+  start.cmd               双击启动并打开浏览器
+  package.json            只有 scripts.start
+```
+
+## 加下一个平台
+
+1. 新建 `adapters/<name>.mjs`，导出 `{ id, label, probe(), listSessions(), readSession(id) }`。
+2. `probe()` 返回 `{ available, root, detail }`；不可用时页面不会显示它的数据。
+3. `listSessions()` 返回统一结构（字段见上）；`readSession(id)` 返回 `{ session, events }`。
+4. 在 `server.mjs` 里 `import` 并加进 `adapters` 数组。
+
+**还值得补的**：WorkBuddy 的对话正文存在它自己的库里（本适配器只读元数据与用量），要正文得再逆向它的表结构；DSH 只在工作台插件在线时才有 agent/任务视图，插件不在就只能看日志。
+
+## 已知限制（当前骨架）
+
+- **全量重解析**：转录文件变化时整份重新解析（按文件大小 + mtime 缓存）。全平台首次约 1.3s（Qoder 749ms 最重），暖缓存约 0.33s；会话再多要改成按偏移增量读。
+- **只有转录的会话不可见事件**：`local_thread_catalog` 里存在但找不到 rollout 文件的线程只显示标题与时间，计数为 0，详情里会给出说明。
+- **不是流式**：内容落盘后才可见，通常有 0.5–3 秒延迟；模型正在生成的 token 拿不到。
+- **格式随平台版本变**：认不出的记录类型会原样显示 kind，不会让整页报错，但可能需要跟着版本补映射。
+- **单用户本地**：只绑 `127.0.0.1`，没有鉴权；不要改成对外监听，日志里有完整代码路径与命令。

@@ -1,0 +1,252 @@
+/**
+ * DSH adapter — read-only.
+ *
+ * Primary source: the Agent Workbench plugin inside the running DSH process
+ *   http://127.0.0.1:52749/api/workbench/snapshot   (roots, agents, team tasks)
+ * Fallback source: session logs on disk
+ *   ~/.dsh/sessions/<encoded-workspace>/<sessionId>/session.v4.jsonl.zstd
+ */
+import { promises as fsp } from 'node:fs'
+import path from 'node:path'
+import os from 'node:os'
+
+const ROOT = process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh')
+const SESSIONS = path.join(ROOT, 'sessions')
+const API = (process.env.DSH_HUB_URL ?? 'http://127.0.0.1:52749') + '/api/workbench'
+const RECENT_MS = 5 * 60 * 1000
+
+/** Fetch JSON with a hard timeout. */
+async function getJson(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(2500), headers: { accept: 'application/json' } })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return await response.json()
+}
+
+/** Decode one DSH workspace directory name back into a path. */
+function decodeWorkspace(name) {
+  let text = name
+  if (text.startsWith('--')) text = text.slice(2)
+  if (text.endsWith('--')) text = text.slice(0, -2)
+  text = text.replace(/~([0-9A-Fa-f]{2,6})~/gu, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
+  return text.replace(/-/gu, '\\')
+}
+
+/** Trim one string for the wire. */
+function clip(value, limit = 160) {
+  const text = String(value ?? '').replace(/\s+/gu, ' ').trim()
+  return text.length > limit ? `${text.slice(0, limit)}…` : text
+}
+
+/** Map every on-disk session id to its log file facts. */
+async function diskSessions() {
+  const map = new Map()
+  let workspaces
+  try {
+    workspaces = await fsp.readdir(SESSIONS, { withFileTypes: true })
+  } catch {
+    return map
+  }
+  for (const workspace of workspaces) {
+    if (!workspace.isDirectory()) continue
+    const workspaceDir = path.join(SESSIONS, workspace.name)
+    let entries
+    try {
+      entries = await fsp.readdir(workspaceDir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const dir = path.join(workspaceDir, entry.name)
+      let files
+      try {
+        files = await fsp.readdir(dir, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      let latest = null
+      for (const file of files) {
+        if (!file.isFile() || !file.name.includes('session')) continue
+        try {
+          const stat = await fsp.stat(path.join(dir, file.name))
+          if (latest === null || stat.mtimeMs > latest.mtimeMs) latest = { mtimeMs: stat.mtimeMs, size: stat.size, file: path.join(dir, file.name) }
+        } catch {
+          /* skip unreadable logs */
+        }
+      }
+      if (latest === null) continue
+      map.set(entry.name, {
+        ...latest,
+        cwd: decodeWorkspace(workspace.name),
+      })
+    }
+  }
+  return map
+}
+
+/** Build one normalized row from a workbench root. */
+function fromRoot(root, disk, snapshotAt, now) {
+  const agents = Array.isArray(root.agents) ? root.agents : []
+  const tasks = Array.isArray(root.tasks) ? root.tasks : []
+  const running = root.running === true || agents.some((agent) => agent.running === true)
+  const done = tasks.filter((task) => task.status === 'completed').length
+  const file = disk.get(root.id) ?? null
+  const status = running
+    ? 'running'
+    : tasks.length > 0 && done === tasks.length
+      ? 'completed'
+      : file !== null && now - file.mtimeMs < RECENT_MS
+        ? 'recent'
+        : 'ended'
+  return {
+    platform: 'dsh',
+    id: root.id,
+    title: clip(root.title ?? (root.cwd ? path.basename(root.cwd) : root.id.slice(0, 8)), 120),
+    cwd: root.cwd ?? file?.cwd ?? null,
+    model: null,
+    branch: null,
+    createdAt: root.createdAt ?? null,
+    updatedAt: running ? snapshotAt : (file?.mtimeMs ?? root.createdAt ?? null),
+    status,
+    runningSince: null,
+    counters: {
+      turns: agents.reduce((max, agent) => Math.max(max, agent.lastTurn ?? 0), 0),
+      agents: agents.length,
+      tasks: tasks.length,
+      tasksDone: done,
+    },
+    usage: null,
+    lastActivity: tasks.length > 0
+      ? { at: null, kind: 'task', text: clip(`${tasks[tasks.length - 1].status} · ${tasks[tasks.length - 1].subject}`) }
+      : null,
+    flow: [
+      ...agents.slice(0, 3).map((agent) => ({
+        kind: 'agent',
+        label: agent.running ? '运行中' : agent.ended ? '已收工' : '空闲',
+        detail: `${agent.name ?? (agent.depth === 0 ? 'lead' : String(agent.id).slice(0, 8))} · ${agent.lastTurn ?? 0} 轮`,
+        status: agent.running ? 'running' : 'idle',
+        at: null,
+      })),
+      ...tasks.slice(0, 3).map((task) => ({
+        kind: 'task',
+        label: task.status,
+        detail: task.subject ?? '',
+        status: task.status === 'completed' ? 'completed' : task.status === 'in_progress' ? 'running' : 'idle',
+        at: null,
+      })),
+    ],
+    liveAgents: agents.filter((agent) => agent.running === true).length,
+  }
+}
+
+export const dshAdapter = {
+  id: 'dsh',
+  label: 'DSH',
+
+  /** Is the DSH workbench API up, and are session logs present. */
+  async probe() {
+    let api = false
+    try {
+      const snapshot = await getJson(`${API}/snapshot`)
+      api = Array.isArray(snapshot?.roots)
+    } catch {
+      api = false
+    }
+    let logs = true
+    try {
+      await fsp.access(SESSIONS)
+    } catch {
+      logs = false
+    }
+    return {
+      available: api || logs,
+      root: ROOT,
+      detail: { api, apiUrl: api ? `${API}/snapshot` : null, sessionsDir: logs ? SESSIONS : null },
+    }
+  },
+
+  /** Live DSH sessions from the workbench API, or logs when it is unreachable. */
+  async listSessions() {
+    const now = Date.now()
+    const disk = await diskSessions()
+    try {
+      const snapshot = await getJson(`${API}/snapshot`)
+      const at = typeof snapshot?.at === 'number' ? snapshot.at : now
+      return (snapshot.roots ?? []).map((root) => fromRoot(root, disk, at, now))
+    } catch {
+      return [...disk.entries()].map(([id, file]) => ({
+        platform: 'dsh',
+        id,
+        title: clip(path.basename(file.cwd ?? '') || id.slice(0, 8), 120),
+        cwd: file.cwd ?? null,
+        model: null,
+        branch: null,
+        createdAt: null,
+        updatedAt: file.mtimeMs,
+        status: now - file.mtimeMs < RECENT_MS ? 'recent' : 'ended',
+        runningSince: null,
+        counters: { logBytes: file.size },
+        usage: null,
+        lastActivity: null,
+        note: 'DSH 未在运行，这里只列出磁盘上的会话日志',
+      }))
+    }
+  },
+
+  /** One DSH session: team tasks, agents, and the latest assistant text. */
+  async readSession(id) {
+    let snapshot
+    try {
+      snapshot = await getJson(`${API}/snapshot`)
+    } catch {
+      snapshot = null
+    }
+    const now = Date.now()
+    const disk = await diskSessions()
+    const root = (snapshot?.roots ?? []).find((candidate) => candidate.id === id)
+    if (root === undefined) {
+      const file = disk.get(id)
+      if (file === undefined) return null
+      return {
+        session: {
+          platform: 'dsh',
+          id,
+          title: clip(path.basename(file.cwd ?? '') || id.slice(0, 8), 120),
+          cwd: file.cwd ?? null,
+          status: now - file.mtimeMs < RECENT_MS ? 'recent' : 'ended',
+          updatedAt: file.mtimeMs,
+        },
+        events: [{ at: file.mtimeMs, kind: 'log', text: `会话日志 ${path.basename(file.file)} · ${file.size} 字节` }],
+        note: 'DSH 未在运行，只能读到日志文件本身',
+      }
+    }
+    const events = []
+    for (const agent of root.agents ?? []) {
+      events.push({
+        at: null,
+        kind: 'agent',
+        text: `${agent.name ?? (agent.depth === 0 ? 'lead' : agent.id.slice(0, 8))} · ${agent.running ? '运行中' : agent.ended ? '已收工' : '空闲'} · ${agent.lastTurn ?? 0} 轮`,
+      })
+    }
+    for (const task of root.tasks ?? []) {
+      events.push({
+        at: null,
+        kind: 'task',
+        text: `${task.status} · ${task.subject}${task.ownerName ? ` · ${task.ownerName}` : ''}`,
+      })
+    }
+    try {
+      const detail = await getJson(`${API}/detail?id=${encodeURIComponent(id)}`)
+      if (typeof detail?.text === 'string' && detail.text !== '') {
+        events.push({ at: null, kind: 'message', text: clip(detail.text, 600) })
+      }
+    } catch {
+      /* the latest text is optional */
+    }
+    return {
+      session: fromRoot(root, disk, typeof snapshot?.at === 'number' ? snapshot.at : now, now),
+      events,
+      note: '数据来自 DSH 的 Agent 工作台接口；完整对话在 DSH 会话里。',
+    }
+  },
+}
