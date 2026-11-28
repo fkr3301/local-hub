@@ -72,6 +72,8 @@ DSH 的接口地址：`DSH_HUB_URL`（默认 `http://127.0.0.1:52749`）。
 | `GET /api/sessions[?platform=codex]` | 所有平台（或单个平台）的会话列表 + 每平台计数 + `attentionCount` / `attention` |
 | `GET /api/attention` | 只返回需要关注的会话：`{ count, items: [{ platform, id, title, level, reasons, updatedAt }] }` |
 | `GET /api/stream` | SSE：`event: sessions` 推送完整快照（内容变化时），`: ping` 每 20 秒保活 |
+| `GET/POST/DELETE /api/sources` | 读取 / 新增 / 删除自定义来源（写入 `sources.json`） |
+| `GET /api/detect` | 扫描本机常见对话目录，返回可一键接入的候选 |
 | `GET /api/session?platform=<id>&id=<sessionId>` | 单个会话 + 最近事件 |
 
 统一会话结构（节选）：
@@ -137,6 +139,36 @@ DSH 的接口地址：`DSH_HUB_URL`（默认 `http://127.0.0.1:52749`）。
 3. 已出现 `task_complete` → `completed`
 4. 10 分钟内有写入 → `recent`
 5. 其余 → `ended`
+
+## 自定义来源（把你的 agent 接进来）
+
+除了四家内置平台，任何能落成文件的对话都能接进来，每个来源就是画布上的一条新主干。点右上角 **「＋ 来源」**：
+
+| 类型 | 用法 | 适合 |
+|---|---|---|
+| `jsonl` | 填一个文件、目录或通配符（`D:\agent\logs\*.jsonl`）；**一个文件 = 一个会话** | 自建 agent、脚本日志、导出的转录 |
+| `json` | 一个 `.json` 文件，内容为数组 / `{messages:[]}` / `{events:[]}` | 一次性导出的对话 |
+| `hub` | 填另一个 local-hub 的地址（如 `http://192.168.1.9:7801`），把它的会话合并进来 | 多台机器、多实例汇总 |
+
+事件字段自动识别：时间取 `time / timestamp / ts / at / created_at`，角色取 `role / type / event / kind`，正文取 `text / content / message / delta / output`（content 为块数组时自动拼接文本）。文件带 BOM 也能读。
+
+弹窗里的 **「自动发现」** 会扫描本机常见对话目录（Claude Code、Cursor、Continue、Gemini CLI、Aider），点一下就把路径填好。
+
+保存后配置写在仓库根目录的 `sources.json`：
+
+```json
+{
+  "version": 1,
+  "sources": [
+    { "id": "my-agent", "label": "我的助手", "type": "jsonl", "path": "D:\\agent\\logs\\*.jsonl" },
+    { "id": "other-pc", "label": "另一台机器", "type": "hub", "url": "http://192.168.1.9:7801" }
+  ]
+}
+```
+
+- `id` 只能是小写字母/数字/连字符，且不能占用内置名（`dsh`、`codex`、`qoder`、`workbuddy`）。
+- 也可以直接手改 `sources.json`，保存后 4 秒内自动生效（文件被监听）。
+- **仍然只读**：本地文件只读，远程 hub 只用 GET；`hub` 类型请求会带 `?nocustom=1`，避免两个集线器互相递归。
 
 ## 目录结构
 

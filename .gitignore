@@ -1,3 +1,4 @@
 ﻿hub.log
 node_modules/
 *.log
+sources.json

@@ -84,6 +84,22 @@
   .err { margin: 8px 14px 0; padding: 8px 10px; border: 1px solid var(--err); border-radius: 8px; color: var(--err); font-size: 12px; white-space: pre-wrap; background: var(--panel); }
   .err a, .err button { color: var(--err); }
   @media (max-width: 980px) { main { grid-template-columns: minmax(0, 1fr); } #detail { display: none; } }
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; place-items: center; z-index: 20; }
+  .modal[data-open="true"] { display: grid; }
+  .modal-body { width: min(620px, calc(100% - 32px)); max-height: 86vh; overflow: auto; padding: 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 24px 64px rgba(0,0,0,.35); }
+  .modal-body h3 { margin: 0 0 10px; font-size: 14px; }
+  .modal-body label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); margin-bottom: 9px; }
+  .modal-body input, .modal-body select { height: 30px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+  .src-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; font-size: 12px; }
+  .src-item code { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .src-item button { margin-left: auto; }
+  .hint { color: var(--faint); font-size: 11.5px; margin: 6px 0; }
+  .detect { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .detect span { padding: 3px 8px; border: 1px dashed var(--line); border-radius: 999px; font-size: 11.5px; color: var(--dim); cursor: pointer; }
+  .detect span:hover { border-color: var(--accent); color: var(--text); }
+  .msg { font-size: 12px; margin-top: 8px; color: var(--warn); white-space: pre-wrap; }
 </style>
 </head>
 <body>
@@ -106,6 +122,7 @@
     <option value="all">显示全部</option>
   </select>
   <button class="plain" id="refresh">刷新</button>
+  <button class="plain" id="add-source">＋ 来源</button>
   <span class="stat" id="live">连接中…</span>
   <span class="stat" id="stamp"></span>
 </header>
@@ -113,6 +130,32 @@
   <section id="canvas"><div id="banner" class="err" style="display:none"></div><div class="plane" id="plane"></div></section>
   <aside id="detail"><div class="empty">点一张会话卡片看执行过程</div></aside>
 </main>
+<div class="modal" id="modal" data-open="false">
+  <div class="modal-body">
+    <h3>添加来源 · 把任意 agent 的对话接进来</h3>
+    <div class="row2">
+      <label>显示名称<input id="src-label" placeholder="我的助手" /></label>
+      <label>平台 id（小写字母/数字/-）<input id="src-id" placeholder="my-agent" /></label>
+    </div>
+    <label>类型
+      <select id="src-type">
+        <option value="jsonl">本地 JSONL 转录（一个文件 = 一个会话）</option>
+        <option value="json">本地 JSON（数组或 {messages:[]}）</option>
+        <option value="hub">另一个 local-hub 地址（合并它的会话）</option>
+      </select>
+    </label>
+    <label>路径或地址（支持通配符，例如 D:\agent\logs\*.jsonl）<input id="src-target" placeholder="D:\agent\logs\*.jsonl" /></label>
+    <div class="hint">自动发现（本机已有的对话目录，点一下填入路径）：</div>
+    <div class="detect" id="src-detect"></div>
+    <div class="hint">已接入的自定义来源：</div>
+    <div id="src-list"></div>
+    <div class="row">
+      <button class="plain" id="src-save">保存并接入</button>
+      <button class="plain" id="src-close">关闭</button>
+    </div>
+    <div class="msg" id="src-msg"></div>
+  </div>
+</div>
 <script>
 const planeEl = document.getElementById('plane')
 const canvasEl = document.getElementById('canvas')
@@ -131,8 +174,22 @@ const LEVEL_TEXT = { failed: '中断/失败', blocked: '阻塞', stale: '停滞'
 // 从文件直接打开时（file://），相对路径没有服务，指向本机集线器。
 const API = location.protocol === 'file:' ? 'http://127.0.0.1:7801' : ''
 const ORDER = ['dsh', 'codex', 'qoder', 'workbuddy']
+const BUILTIN = ORDER
 const LABEL = { running: '运行中', completed: '已完成', failed: '失败', recent: '刚活动', ended: '已结束' }
 const POLL = 5000
+
+/** Trunk order: built-ins in a stable order, then user sources as declared. */
+function platformOrder() {
+  const ids = platforms.map((p) => p.id)
+  return [...BUILTIN.filter((id) => ids.includes(id)), ...ids.filter((id) => !BUILTIN.includes(id))]
+}
+
+/** Display label for one platform id (custom sources carry their own). */
+function platformLabel(id) {
+  const known = platforms.find((p) => p.id === id)
+  if (known && typeof known.label === 'string' && known.label !== '') return known.label
+  return PLATFORM[id] ?? id
+}
 
 const CARD_W = 292
 const CARD_H = 64
@@ -199,7 +256,7 @@ function groups() {
   const rows = sessions.filter(matches)
   const cap = densityEl.value === 'all' ? Infinity : 8
   const out = []
-  for (const id of ORDER) {
+  for (const id of platformOrder()) {
     const all = rows
       .filter((s) => s.platform === id)
       .sort((a, b) => (b.attention?.rank ?? 0) - (a.attention?.rank ?? 0) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
@@ -255,7 +312,7 @@ function renderChips() {
   ]
   for (const id of ORDER) {
     const known = platforms.find((p) => p.id === id)
-    items.push({ id, label: PLATFORM[id], count: counts[id] ?? 0, available: known ? known.available : false })
+    items.push({ id, label: platformLabel(id), count: counts[id] ?? 0, available: known ? known.available : false })
   }
   chipsEl.innerHTML = items.map((item) => `
     <span class="chip-btn" data-id="${esc(item.id)}" data-on="${platformFilter === item.id}"
@@ -280,7 +337,7 @@ function render() {
     `<path d="${wirePath(wire)}" fill="none" stroke="var(--line)" stroke-width="1.2" stroke-dasharray="4 4" />`).join('')}</svg>`)
   for (const header of model.headers) {
     parts.push(`<div class="group-line" style="left:${PAD}px;top:${header.y + GROUP_H - 8}px;width:${Math.max(0, model.width - PAD * 2)}px"></div>`)
-    parts.push(`<div class="group" style="left:${PAD}px;top:${header.y + 2}px">${esc(PLATFORM[header.platform])}
+    parts.push(`<div class="group" style="left:${PAD}px;top:${header.y + 2}px">${esc(platformLabel(header.platform))}
       <span class="stat">${header.total} 个${header.running > 0 ? ` · ${header.running} 在跑` : ''}</span></div>`)
   }
   for (const card of model.cards) {
@@ -292,7 +349,7 @@ function render() {
            title="${esc((s.attention ? s.attention.reasons.join('；') + ' — ' : '') + (s.cwd ?? ''))}">
         <div class="card-head">
           <span class="dot ${esc(s.status)}"></span>
-          <span class="tag">${esc(PLATFORM[s.platform])}</span>
+          <span class="tag">${esc(platformLabel(s.platform))}</span>
           <span class="name">${esc(s.title)}</span>
           ${s.attention ? `<span class="badge-alert" data-level="${esc(s.attention.level)}">${esc(LEVEL_TEXT[s.attention.level] ?? s.attention.level)}</span>` : ''}
         </div>
@@ -401,7 +458,7 @@ async function loadDetail() {
     const head = data.session ?? {}
     const events = (data.events ?? []).slice(-100)
     detailEl.innerHTML = `
-      <h2><span class="tag">${esc(PLATFORM[selectedPlatform] ?? selectedPlatform)}</span>${esc(head.title ?? selected)}</h2>
+      <h2><span class="tag">${esc(platformLabel(selectedPlatform))}</span>${esc(head.title ?? selected)}</h2>
       <div class="kv"><b>状态</b><span>${esc(LABEL[head.status] ?? head.status ?? '')}${head.model ? ` · ${esc(head.model)}` : ''}</span></div>
       ${head.attention ? `<div class="reasons">${head.attention.reasons.map((reason) => `<div data-level="${esc(head.attention.level)}">⚠ ${esc(reason)}</div>`).join('')}</div>` : ''}
       <div class="kv"><b>目录</b><span style="overflow-wrap:anywhere">${esc(head.cwd ?? '—')}</span></div>
@@ -420,6 +477,99 @@ document.getElementById('refresh').addEventListener('click', async () => { await
 qEl.addEventListener('input', render)
 filterEl.addEventListener('change', render)
 densityEl.addEventListener('change', render)
+/* ---------------- 自定义来源 ---------------- */
+const modalEl = document.getElementById('modal')
+const srcLabel = document.getElementById('src-label')
+const srcId = document.getElementById('src-id')
+const srcType = document.getElementById('src-type')
+const srcTarget = document.getElementById('src-target')
+const srcDetect = document.getElementById('src-detect')
+const srcList = document.getElementById('src-list')
+const srcMsg = document.getElementById('src-msg')
+
+function openModal() {
+  modalEl.dataset.open = 'true'
+  void loadSourcesPanel()
+}
+function closeModal() {
+  modalEl.dataset.open = 'false'
+}
+
+async function loadSourcesPanel() {
+  srcMsg.textContent = ''
+  try {
+    const [sourcesRes, detectRes] = await Promise.all([
+      fetch(`${API}/api/sources`, { cache: 'no-store' }),
+      fetch(`${API}/api/detect`, { cache: 'no-store' }),
+    ])
+    const { sources } = await sourcesRes.json()
+    const { candidates } = await detectRes.json()
+    srcList.innerHTML = (sources ?? []).length === 0
+      ? '<div class="hint">还没有自定义来源</div>'
+      : (sources ?? []).map((source) => `
+        <div class="src-item">
+          <b>${esc(source.label ?? source.id)}</b>
+          <code>${esc(source.type)} · ${esc(source.url ?? source.path ?? '')}</code>
+          <button class="plain" data-del="${esc(source.id)}">删除</button>
+        </div>`).join('')
+    for (const button of srcList.querySelectorAll('[data-del]')) {
+      button.addEventListener('click', async () => {
+        await fetch(`${API}/api/sources?id=${encodeURIComponent(button.dataset.del)}`, { method: 'DELETE' })
+        await loadSourcesPanel()
+        await loadList()
+      })
+    }
+    srcDetect.innerHTML = (candidates ?? []).map((candidate) => `
+      <span data-path="${esc(candidate.path)}" data-label="${esc(candidate.label)}"
+            title="${candidate.exists ? `${candidate.files} 个文件` : '未找到'}">
+        ${esc(candidate.label)}${candidate.exists ? ` · ${candidate.files}` : ' · 无'}
+      </span>`).join('')
+    for (const chip of srcDetect.querySelectorAll('[data-path]')) {
+      chip.addEventListener('click', () => {
+        srcType.value = 'jsonl'
+        srcTarget.value = chip.dataset.path
+        srcLabel.value = chip.dataset.label
+        srcId.value = String(chip.dataset.label || 'agent').toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '').slice(0, 24) || 'agent'
+      })
+    }
+  } catch (error) {
+    srcMsg.textContent = String(error)
+  }
+}
+
+async function saveSource() {
+  srcMsg.textContent = ''
+  const type = srcType.value
+  const body = {
+    id: srcId.value.trim(),
+    label: srcLabel.value.trim(),
+    type,
+    ...(type === 'hub' ? { url: srcTarget.value.trim() } : { path: srcTarget.value.trim() }),
+  }
+  try {
+    const response = await fetch(`${API}/api/sources`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`)
+    srcMsg.textContent = `已接入：${body.id}`
+    srcLabel.value = ''
+    srcId.value = ''
+    srcTarget.value = ''
+    await loadSourcesPanel()
+    await loadList()
+  } catch (error) {
+    srcMsg.textContent = `添加失败：${error && error.message ? error.message : error}`
+  }
+}
+
+document.getElementById('add-source').addEventListener('click', openModal)
+document.getElementById('src-close').addEventListener('click', closeModal)
+document.getElementById('src-save').addEventListener('click', () => { void saveSource() })
+modalEl.addEventListener('click', (event) => { if (event.target === modalEl) closeModal() })
+
 window.addEventListener('resize', render)
 renderChips()
 render()

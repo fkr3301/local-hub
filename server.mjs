@@ -5,14 +5,16 @@
  * files (or opens SQLite read-only); nothing here writes to another platform.
  */
 import http from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat as statFile, readdir } from 'node:fs/promises'
 import { watch } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import os from 'node:os'
 import { codexAdapter } from './adapters/codex.mjs'
 import { qoderAdapter } from './adapters/qoder.mjs'
 import { workbuddyAdapter } from './adapters/workbuddy.mjs'
 import { dshAdapter } from './adapters/dsh.mjs'
+import { customAdapter, readSources, writeSources, ID_PATTERN, SOURCES_FILE } from './adapters/custom.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.LOCAL_HUB_PORT ?? 7801)
@@ -20,7 +22,19 @@ const HOST = '127.0.0.1'
 const STARTED_AT = Date.now()
 
 /** Registered adapters. Add one import and one entry to cover another platform. */
-const adapters = [dshAdapter, codexAdapter, qoderAdapter, workbuddyAdapter]
+const adapters = [dshAdapter, codexAdapter, qoderAdapter, workbuddyAdapter, customAdapter]
+
+/** Platform ids the user may not take over. */
+const RESERVED_IDS = new Set(['dsh', 'codex', 'qoder', 'workbuddy', 'custom'])
+
+/** Well-known conversation stores this hub can suggest. */
+const DETECT_CANDIDATES = [
+  { label: 'Claude Code', path: path.join(os.homedir(), '.claude', 'projects'), type: 'jsonl' },
+  { label: 'Cursor', path: path.join(os.homedir(), '.cursor'), type: 'jsonl' },
+  { label: 'Continue', path: path.join(os.homedir(), '.continue'), type: 'jsonl' },
+  { label: 'Gemini CLI', path: path.join(os.homedir(), '.gemini'), type: 'jsonl' },
+  { label: 'Aider', path: path.join(os.homedir(), '.aider.chat.history.md'), type: 'jsonl' },
+]
 
 /* ------------------------------------------------------------------ live push */
 
@@ -119,19 +133,38 @@ function sendHtml(response, status, html) {
 }
 
 /** Collect every adapter's availability and session list. */
-async function listAll(onlyPlatform = '') {
+async function listAll(options = {}) {
+  const onlyPlatform = options.onlyPlatform ?? ''
+  const skipCustom = options.skipCustom === true
   const rows = []
   const platforms = []
   for (const adapter of adapters) {
-    if (onlyPlatform !== '' && adapter.id !== onlyPlatform) continue
+    if (skipCustom && adapter === customAdapter) continue
     const started = Date.now()
+
+    // A multi-platform adapter (custom sources) describes each source itself.
+    if (typeof adapter.describe === 'function') {
+      const described = await adapter.describe()
+      const wanted = onlyPlatform === '' ? described : described.filter((item) => item.id === onlyPlatform)
+      if (wanted.length === 0) continue
+      try {
+        const sessions = await adapter.listSessions()
+        for (const session of sessions) rows.push(session)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        for (const item of described) item.error = message
+      }
+      for (const item of described) platforms.push({ ...item, ms: Date.now() - started })
+      continue
+    }
+
+    if (onlyPlatform !== '' && adapter.id !== onlyPlatform) continue
     const probe = await adapter.probe()
     platforms.push({ id: adapter.id, label: adapter.label, ...probe })
     if (!probe.available) continue
     try {
       const sessions = await adapter.listSessions()
       for (const session of sessions) rows.push(session)
-      platforms[platforms.length - 1].sessions = sessions.length
     } catch (error) {
       platforms[platforms.length - 1].error = error instanceof Error ? error.message : String(error)
     }
@@ -141,6 +174,7 @@ async function listAll(onlyPlatform = '') {
   rows.sort((left, right) => rank(right) - rank(left) || (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
   const counts = {}
   for (const row of rows) counts[row.platform] = (counts[row.platform] ?? 0) + 1
+  for (const platform of platforms) platform.sessions = counts[platform.id] ?? 0
   const attention = rows
     .filter((row) => row.attention !== null && row.attention !== undefined)
     .map((row) => ({
@@ -153,6 +187,37 @@ async function listAll(onlyPlatform = '') {
       status: row.status,
     }))
   return { at: Date.now(), platforms, counts, attentionCount: attention.length, attention, sessions: rows }
+}
+
+/** Read one JSON request body with a hard size cap. */
+async function readJsonBody(request) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of request) {
+    size += chunk.length
+    if (size > 64 * 1024) throw new Error('请求体过大')
+    chunks.push(chunk)
+  }
+  if (size === 0) return {}
+  const text = Buffer.concat(chunks).toString('utf8')
+  const parsed = JSON.parse(text)
+  return parsed !== null && typeof parsed === 'object' ? parsed : {}
+}
+
+/** Validate one new custom source declaration. */
+function validateSource(body, existing) {
+  const id = String(body?.id ?? '').trim().toLowerCase()
+  if (!ID_PATTERN.test(id)) throw new Error('id 只能用小写字母、数字、连字符，长度 1–32')
+  if (RESERVED_IDS.has(id) || existing.some((source) => source.id === id)) {
+    throw new Error(`id "${id}" 已被占用（内置平台或已存在的来源）`)
+  }
+  const label = String(body?.label ?? '').trim() || id
+  const type = String(body?.type ?? 'jsonl').trim()
+  if (!['jsonl', 'json', 'hub'].includes(type)) throw new Error('类型只能是 jsonl / json / hub')
+  const target = String(type === 'hub' ? body?.url ?? '' : body?.path ?? '').trim()
+  if (target === '') throw new Error(type === 'hub' ? '请填写 hub 地址' : '请填写文件路径或通配符')
+  if (type === 'hub' && !/^https?:\/\//u.test(target)) throw new Error('hub 地址必须以 http:// 或 https:// 开头')
+  return { id, label, type, ...(type === 'hub' ? { url: target } : { path: target }) }
 }
 
 /** Start the HTTP server. */
@@ -174,6 +239,7 @@ server.on('error', (error) => {
 async function handle(request, response) {
   const url = new URL(request.url ?? '/', `http://${HOST}:${PORT}`)
   const route = url.pathname
+  const method = (request.method ?? 'GET').toUpperCase()
 
   if (route === '/' || route === '/index.html') {
     sendHtml(response, 200, await readAsset('index.html'))
@@ -228,14 +294,69 @@ async function handle(request, response) {
       .catch(() => {})
     return
   }
+  if (route === '/api/sources') {
+    if (method === 'GET') {
+      sendJson(response, 200, { file: SOURCES_FILE, sources: await readSources() })
+      return
+    }
+    if (method === 'POST') {
+      const body = await readJsonBody(request)
+      const sources = await readSources()
+      const source = validateSource(body, sources)
+      sources.push(source)
+      await writeSources(sources)
+      schedule()
+      sendJson(response, 200, { file: SOURCES_FILE, sources })
+      return
+    }
+    if (method === 'DELETE') {
+      const id = url.searchParams.get('id') ?? ''
+      const sources = (await readSources()).filter((entry) => entry.id !== id)
+      await writeSources(sources)
+      schedule()
+      sendJson(response, 200, { file: SOURCES_FILE, sources })
+      return
+    }
+    sendJson(response, 405, { error: `方法不支持：${method}` })
+    return
+  }
+  if (route === '/api/detect') {
+    const candidates = []
+    for (const candidate of DETECT_CANDIDATES) {
+      let exists = false
+      let files = 0
+      try {
+        const info = await statFile(candidate.path)
+        exists = true
+        if (info.isDirectory()) {
+          const names = await readdir(candidate.path)
+          files = names.filter((name) => /\.(jsonl|json)$/iu.test(name)).length
+        } else {
+          files = 1
+        }
+      } catch {
+        exists = false
+      }
+      candidates.push({ ...candidate, exists, files })
+    }
+    sendJson(response, 200, { candidates, builtin: ['dsh', 'codex', 'qoder', 'workbuddy'] })
+    return
+  }
   if (route === '/api/sessions') {
-    sendJson(response, 200, await listAll(url.searchParams.get('platform') ?? ''))
+    sendJson(response, 200, await listAll({
+      onlyPlatform: url.searchParams.get('platform') ?? '',
+      skipCustom: url.searchParams.get('nocustom') === '1',
+    }))
     return
   }
   if (route === '/api/session') {
     const platform = url.searchParams.get('platform') ?? ''
     const id = url.searchParams.get('id') ?? ''
-    const adapter = adapters.find((candidate) => candidate.id === platform)
+    let adapter = adapters.find((candidate) => candidate.id === platform)
+    if (adapter === undefined && typeof customAdapter.describe === 'function') {
+      const described = await customAdapter.describe()
+      if (described.some((item) => item.id === platform)) adapter = customAdapter
+    }
     if (adapter === undefined) {
       sendJson(response, 404, { error: `unknown platform ${platform}` })
       return
