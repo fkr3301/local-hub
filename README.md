@@ -170,8 +170,15 @@ DSH 的接口地址：`DSH_HUB_URL`（默认 `http://127.0.0.1:52749`）。
 - 也可以直接手改 `sources.json`，保存后 4 秒内自动生效（文件被监听）。
 - **仍然只读**：本地文件只读，远程 hub 只用 GET；`hub` 类型请求会带 `?nocustom=1`，避免两个集线器互相递归。
 
-## 目录结构
+## 配置备份（本地快照 + 云目录）
 
+- 每次新增/删除来源，自动在 `backups/` 留一份 `sources-<时间戳>.json`，只保留最近 20 份。
+- 「＋ 来源」弹窗底部可设“云目录”（例如 OneDrive 文件夹）；设好之后每次备份会同时写一份 `local-hub-sources.json` 进去。本机默认已指向 `C:\Users\24451\OneDrive\local-hub-backup`。
+- 手动备份：弹窗里的「立即备份」，或 `POST /api/backup`；查看最近快照：`GET /api/backup`。
+- `sources.json`、`config.json`、`backups/` 都不进 git（含本机路径，已在 `.gitignore`）。
+- 设计取舍与后续计划见 [ROADMAP.md](ROADMAP.md)。
+
+## 目录结构
 ```
 local-hub/
   server.mjs              无依赖 HTTP 服务 + 路由 + 适配器编排

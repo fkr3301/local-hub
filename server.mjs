@@ -5,7 +5,7 @@
  * files (or opens SQLite read-only); nothing here writes to another platform.
  */
 import http from 'node:http'
-import { readFile, stat as statFile, readdir } from 'node:fs/promises'
+import { readFile, stat as statFile, readdir, mkdir, writeFile, unlink } from 'node:fs/promises'
 import { watch } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -220,6 +220,56 @@ function validateSource(body, existing) {
   return { id, label, type, ...(type === 'hub' ? { url: target } : { path: target }) }
 }
 
+/** Where the plugin's own configuration lives. */
+const CONFIG_FILE = path.join(here, 'config.json')
+const BACKUP_DIR = path.join(here, 'backups')
+const BACKUP_KEEP = 20
+
+/** Read the hub's own settings (never platform data). */
+async function readConfig() {
+  try {
+    const parsed = JSON.parse(await readFile(CONFIG_FILE, 'utf8'))
+    return parsed !== null && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+/** Persist the hub's own settings. */
+async function writeConfig(config) {
+  await writeFile(CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`, 'utf8')
+}
+
+/** Copy `sources.json` into a timestamped local snapshot, then mirror it to the
+ *  configured backup folder (for example a OneDrive directory). */
+async function backupSources(reason) {
+  const sources = await readSources()
+  const now = new Date()
+  const stamp = now.toISOString().replace(/[:.]/gu, '-')
+  await mkdir(BACKUP_DIR, { recursive: true })
+  const payload = JSON.stringify({ savedAt: now.toISOString(), reason, sources }, null, 2)
+  const file = path.join(BACKUP_DIR, `sources-${stamp}.json`)
+  await writeFile(file, `${payload}\n`, 'utf8')
+
+  const existing = (await readdir(BACKUP_DIR)).filter((name) => name.startsWith('sources-')).sort()
+  for (const old of existing.slice(0, Math.max(0, existing.length - BACKUP_KEEP))) {
+    await unlink(path.join(BACKUP_DIR, old)).catch(() => {})
+  }
+
+  const config = await readConfig()
+  let mirrored = null
+  if (typeof config.backupDir === 'string' && config.backupDir.trim() !== '') {
+    try {
+      await mkdir(config.backupDir.trim(), { recursive: true })
+      mirrored = path.join(config.backupDir.trim(), 'local-hub-sources.json')
+      await writeFile(mirrored, `${payload}\n`, 'utf8')
+    } catch (error) {
+      mirrored = `镜像失败：${error instanceof Error ? error.message : String(error)}`
+    }
+  }
+  return { file, mirrored, sources: sources.length, at: now.toISOString() }
+}
+
 /** Start the HTTP server. */
 const server = http.createServer((request, response) => {
   handle(request, response).catch((error) => {
@@ -305,16 +355,70 @@ async function handle(request, response) {
       const source = validateSource(body, sources)
       sources.push(source)
       await writeSources(sources)
+      const backup = await backupSources(`add:${source.id}`)
       schedule()
-      sendJson(response, 200, { file: SOURCES_FILE, sources })
+      sendJson(response, 200, { file: SOURCES_FILE, sources, backup })
       return
     }
     if (method === 'DELETE') {
       const id = url.searchParams.get('id') ?? ''
       const sources = (await readSources()).filter((entry) => entry.id !== id)
       await writeSources(sources)
+      const backup = await backupSources(`remove:${id}`)
       schedule()
-      sendJson(response, 200, { file: SOURCES_FILE, sources })
+      sendJson(response, 200, { file: SOURCES_FILE, sources, backup })
+      return
+    }
+    sendJson(response, 405, { error: `方法不支持：${method}` })
+    return
+  }
+  if (route === '/api/config') {
+    if (method === 'GET') {
+      sendJson(response, 200, { file: CONFIG_FILE, config: await readConfig() })
+      return
+    }
+    if (method === 'POST') {
+      const body = await readJsonBody(request)
+      const current = await readConfig()
+      const next = { ...current }
+      if ('backupDir' in body) next.backupDir = String(body.backupDir ?? '').trim()
+      await writeConfig(next)
+      sendJson(response, 200, { file: CONFIG_FILE, config: next })
+      return
+    }
+    sendJson(response, 405, { error: `方法不支持：${method}` })
+    return
+  }
+  if (route === '/api/backup') {
+    if (method === 'POST') {
+      sendJson(response, 200, await backupSources('manual'))
+      return
+    }
+    if (method === 'GET') {
+      const config = await readConfig()
+      let items = []
+      try {
+        items = (await readdir(BACKUP_DIR)).filter((name) => name.startsWith('sources-')).sort().reverse()
+      } catch {
+        items = []
+      }
+      const rows = []
+      for (const name of items.slice(0, 10)) {
+        try {
+          const info = await statFile(path.join(BACKUP_DIR, name))
+          rows.push({ name, bytes: info.size, at: info.mtime.toISOString() })
+        } catch {
+          /* skip vanished snapshots */
+        }
+      }
+      sendJson(response, 200, {
+        dir: BACKUP_DIR,
+        keep: BACKUP_KEEP,
+        items: rows,
+        mirrored: typeof config.backupDir === 'string' && config.backupDir.trim() !== ''
+          ? path.join(config.backupDir.trim(), 'local-hub-sources.json')
+          : null,
+      })
       return
     }
     sendJson(response, 405, { error: `方法不支持：${method}` })

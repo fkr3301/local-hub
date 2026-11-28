@@ -2,3 +2,5 @@
 node_modules/
 *.log
 sources.json
+config.json
+backups/
