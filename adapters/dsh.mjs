@@ -12,6 +12,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import zlib from 'node:zlib'
 import { attentionOf } from '../lib/attention.mjs'
 
 const run = promisify(execFile)
@@ -112,7 +113,82 @@ function clip(value, limit = 160) {
   return text.length > limit ? `${text.slice(0, limit)}…` : text
 }
 
-/** Map every on-disk session id to its log file facts. */
+/** Map every on-disk root conversation to its log facts plus a readable title. */
+const ZSTD_MAGIC = Buffer.from([0x28, 0xb5, 0x2f, 0xfd])
+const MAX_HISTORY = 60
+const metaCache = new Map()
+
+/** First text block of one user message event. */
+function extractUserText(data) {
+  const content = data?.content
+  if (typeof content === 'string') return clip(content, 120)
+  if (!Array.isArray(content)) return ''
+  for (const block of content) {
+    if (block && block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '') return clip(block.text, 120)
+  }
+  return ''
+}
+
+/**
+ * Read the first zstd frames of one session log.
+ * DSH appends one frame per event batch, so the header and the opening
+ * messages live in the first few frames; stop as soon as a title is known.
+ */
+async function readSessionMeta(file, stat) {
+  const cached = metaCache.get(file)
+  if (cached !== undefined && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.value
+  const value = { title: null, cwd: null, createdAt: null }
+  try {
+    const handle = await fsp.open(file, 'r')
+    try {
+      const length = Math.min(stat.size, 192 * 1024)
+      const buffer = Buffer.alloc(length)
+      await handle.read(buffer, 0, length, 0)
+      const offsets = []
+      let index = buffer.indexOf(ZSTD_MAGIC)
+      while (index !== -1 && offsets.length < 60) {
+        offsets.push(index)
+        index = buffer.indexOf(ZSTD_MAGIC, index + 4)
+      }
+      for (let frame = 0; frame < offsets.length; frame += 1) {
+        const start = offsets[frame]
+        const end = frame + 1 < offsets.length ? offsets[frame + 1] : buffer.length
+        let text = ''
+        try {
+          text = zlib.zstdDecompressSync(buffer.subarray(start, end)).toString('utf8')
+        } catch {
+          continue
+        }
+        for (const line of text.split('\n')) {
+          if (line === '') continue
+          let event
+          try {
+            event = JSON.parse(line)
+          } catch {
+            continue
+          }
+          if (event.type === 'session') {
+            value.cwd = value.cwd ?? (typeof event.cwd === 'string' ? event.cwd : null)
+            value.createdAt = value.createdAt ?? (typeof event.createdAt === 'number' ? event.createdAt : null)
+          } else if (event.type === 'title' && typeof event.data?.title === 'string' && value.title === null) {
+            value.title = clip(event.data.title, 120)
+          } else if (value.title === null && event.type === 'user/message') {
+            const text = extractUserText(event.data)
+            if (text !== '') value.title = text
+          }
+        }
+        if (value.title !== null) break
+      }
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    /* an unreadable log still shows up by id and time */
+  }
+  metaCache.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, value })
+  return value
+}
+
 async function diskSessions() {
   const map = new Map()
   let workspaces
@@ -131,32 +207,48 @@ async function diskSessions() {
       continue
     }
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue
-      const dir = path.join(workspaceDir, entry.name)
-      let files
+      // Root conversations are named session-*; bare uuid directories are subagent sessions.
+      if (!entry.isDirectory() || !entry.name.startsWith('session-')) continue
+      const file = path.join(workspaceDir, entry.name, 'session.v4.jsonl.zstd')
+      let stat
       try {
-        files = await fsp.readdir(dir, { withFileTypes: true })
+        stat = await fsp.stat(file)
       } catch {
         continue
       }
-      let latest = null
-      for (const file of files) {
-        if (!file.isFile() || !file.name.includes('session')) continue
-        try {
-          const stat = await fsp.stat(path.join(dir, file.name))
-          if (latest === null || stat.mtimeMs > latest.mtimeMs) latest = { mtimeMs: stat.mtimeMs, size: stat.size, file: path.join(dir, file.name) }
-        } catch {
-          /* skip unreadable logs */
-        }
-      }
-      if (latest === null) continue
+      const meta = await readSessionMeta(file, stat)
       map.set(entry.name, {
-        ...latest,
-        cwd: decodeWorkspace(workspace.name),
+        file,
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        cwd: meta.cwd ?? decodeWorkspace(workspace.name),
+        title: meta.title,
+        createdAt: meta.createdAt,
       })
     }
   }
   return map
+}
+
+/** One historical conversation that is not open in the running app. */
+function diskRow(id, file, now) {
+  return {
+    platform: 'dsh',
+    id,
+    title: clip(file.title ?? `DSH 会话 ${id.slice(8, 16)}`, 120),
+    cwd: file.cwd ?? null,
+    model: null,
+    branch: null,
+    createdAt: file.createdAt ?? null,
+    updatedAt: file.mtimeMs,
+    status: now - file.mtimeMs < RECENT_MS ? 'recent' : 'ended',
+    runningSince: null,
+    counters: { logBytes: file.size },
+    usage: null,
+    lastActivity: null,
+    flow: [],
+    note: '来自磁盘的会话记录（当前没有在 DSH 里打开）',
+  }
 }
 
 /** What deserves attention on a DSH task board. */
@@ -277,28 +369,25 @@ export const dshAdapter = {
   async listSessions() {
     const now = Date.now()
     const disk = await diskSessions()
+    // Live conversations first, then the rest of the history from disk.
+    const rows = []
+    const seen = new Set()
     try {
       const snapshot = await apiGet('/api/workbench/snapshot')
       const at = typeof snapshot?.at === 'number' ? snapshot.at : now
-      return (snapshot.roots ?? []).map((root) => fromRoot(root, disk, at, now))
+      for (const root of snapshot.roots ?? []) {
+        rows.push(fromRoot(root, disk, at, now))
+        seen.add(root.id)
+      }
     } catch {
-      return [...disk.entries()].map(([id, file]) => ({
-        platform: 'dsh',
-        id,
-        title: clip(path.basename(file.cwd ?? '') || id.slice(0, 8), 120),
-        cwd: file.cwd ?? null,
-        model: null,
-        branch: null,
-        createdAt: null,
-        updatedAt: file.mtimeMs,
-        status: now - file.mtimeMs < RECENT_MS ? 'recent' : 'ended',
-        runningSince: null,
-        counters: { logBytes: file.size },
-        usage: null,
-        lastActivity: null,
-        note: 'DSH 未在运行，这里只列出磁盘上的会话日志',
-      }))
+      /* the live API is optional; history still shows up below */
     }
+    const history = [...disk.entries()]
+      .filter(([id]) => !seen.has(id))
+      .sort((left, right) => right[1].mtimeMs - left[1].mtimeMs)
+      .slice(0, MAX_HISTORY)
+      .map(([id, file]) => diskRow(id, file, now))
+    return [...rows, ...history]
   },
 
   /** One DSH session: team tasks, agents, and the latest assistant text. */
