@@ -301,7 +301,13 @@ async function handle(request, response) {
   }
   if (route === '/api/platforms') {
     const platforms = []
-    for (const adapter of adapters) platforms.push({ id: adapter.id, label: adapter.label, ...(await adapter.probe()) })
+    for (const adapter of adapters) {
+      if (typeof adapter.describe === 'function') {
+        platforms.push(...(await adapter.describe()))
+        continue
+      }
+      platforms.push({ id: adapter.id, label: adapter.label, ...(await adapter.probe()) })
+    }
     sendJson(response, 200, { platforms })
     return
   }
