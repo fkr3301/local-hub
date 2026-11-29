@@ -72,7 +72,11 @@ New-NetFirewallRule -DisplayName "local-hub 7801" -Direction Inbound -Action All
 
 去重规则：同一条会话同一级别 30 分钟内只发一次；多条会合成一条消息（十件事一起失败也只响一次）。跑完提醒可以在表单里关掉。
 
-`config.json` 已在 `.gitignore` 里——webhook 密钥和 bot token 不会进仓库。
+**点通知直接跳到那条会话**：在表单里填上「手机访问地址」（`publicUrl`），每条推送都会带上该会话的链接——ntfy 用 `Click` 头、Bark / 自定义 webhook 收到 `url` 字段、企业微信用 markdown 链接、Telegram 用 HTML 锚点。页面认 `/?open=<平台>&id=<会话>`，打开就直接弹出这条会话的详情。
+
+**每日汇总**：默认每天早上 9 点（可在表单里改时间或关掉）发一条昨日汇总——动过多少会话、完成 / 失败多少、按平台分布，以及还在等你的前五件事，每条都带同样的跳转链接。想立刻看效果就点「现在发汇总」（`POST /api/digest/test`）。
+
+`config.json` 已在 `.gitignore` 里——webhook 密钥、bot token、手机地址都不会进仓库。
 
 ## 它读什么
 

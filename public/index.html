@@ -186,6 +186,7 @@
       </select>
     </label>
     <label>地址<input id="notify-url" placeholder="https://ntfy.sh/my-topic" /></label>
+    <label>手机访问地址（通知里“点开查看”的链接）<input id="notify-public" placeholder="http://192.168.1.23:7801" /></label>
     <div class="row2">
       <label>Telegram token<input id="notify-token" placeholder="仅 Telegram 需要" /></label>
       <label>Telegram chat id<input id="notify-chat" placeholder="仅 Telegram 需要" /></label>
@@ -194,10 +195,15 @@
       <label style="flex-direction:row;align-items:center;gap:6px;display:flex">
         <input type="checkbox" id="notify-completion" checked /> 会话跑完 / 停止时也提醒
       </label>
+      <label style="flex-direction:row;align-items:center;gap:6px;display:flex;margin-top:6px">
+        <input type="checkbox" id="digest-enabled" checked /> 每天发一次「昨日汇总」，时间
+        <input id="digest-hour" type="number" min="0" max="23" value="9" style="width:64px" /> 点
+      </label>
     </div>
     <div class="row" style="justify-content:flex-start">
       <button class="plain" id="notify-save">保存推送设置</button>
       <button class="plain" id="notify-test">发一条测试</button>
+      <button class="plain" id="digest-test">现在发汇总</button>
     </div>
     <div class="hint" id="notify-info"></div>
     <div class="row">
@@ -261,6 +267,13 @@ let selectedPlatform = 'dsh'
 let lastError = null
 let live = false
 let detailHtml = ''
+const deepLink = (() => {
+  const params = new URLSearchParams(location.search)
+  const platform = params.get('open')
+  const id = params.get('id')
+  return platform !== null && id !== null && platform !== '' && id !== '' ? { platform, id } : null
+})()
+let deepLinkDone = false
 
 function rel(ms) {
   if (!ms) return '—'
@@ -456,6 +469,14 @@ function applyData(data) {
   bannerEl.style.display = 'none'
   renderChips()
   render()
+  // A notification link looks like /?open=<platform>&id=<session>.
+  if (!deepLinkDone && deepLink !== null) {
+    const target = sessions.find((s) => s.id === deepLink.id && s.platform === deepLink.platform)
+    if (target !== undefined) {
+      deepLinkDone = true
+      select(target.platform, target.id)
+    }
+  }
 }
 
 async function loadList() {
@@ -551,6 +572,9 @@ const notifyUrl = document.getElementById('notify-url')
 const notifyToken = document.getElementById('notify-token')
 const notifyChat = document.getElementById('notify-chat')
 const notifyCompletion = document.getElementById('notify-completion')
+const notifyPublic = document.getElementById('notify-public')
+const digestEnabled = document.getElementById('digest-enabled')
+const digestHour = document.getElementById('digest-hour')
 const notifyInfo = document.getElementById('notify-info')
 
 function openModal() {
@@ -581,6 +605,9 @@ async function loadSourcesPanel() {
     notifyToken.value = channel.token ?? ''
     notifyChat.value = channel.chatId ?? ''
     notifyCompletion.checked = channel.notifyCompletion !== false
+    notifyPublic.value = config?.publicUrl ?? ''
+    digestEnabled.checked = config?.digest?.enabled !== false
+    digestHour.value = config?.digest?.hour ?? 9
     notifyInfo.textContent = channel.type && channel.type !== 'none' ? `当前渠道：${channel.type}` : '当前未配置推送'
     const latest = (backups.items ?? [])[0]
     srcBackupInfo.textContent = `本地快照：${backups.dir ?? '—'}（保留 ${backups.keep ?? 20} 份）` +
@@ -686,6 +713,8 @@ document.getElementById('notify-save').addEventListener('click', async () => {
           chatId: notifyChat.value,
           notifyCompletion: notifyCompletion.checked,
         },
+        publicUrl: notifyPublic.value,
+        digest: { enabled: digestEnabled.checked, hour: Number(digestHour.value) },
       }),
     })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
@@ -702,6 +731,18 @@ document.getElementById('notify-test').addEventListener('click', async () => {
     const result = await response.json()
     notifyInfo.textContent = result.ok
       ? '已发送，检查手机上的通知'
+      : `发送失败：${result.error ?? result.skipped ?? `HTTP ${result.status ?? '?'}`}`
+  } catch (error) {
+    notifyInfo.textContent = `发送失败：${error && error.message ? error.message : error}`
+  }
+})
+document.getElementById('digest-test').addEventListener('click', async () => {
+  notifyInfo.textContent = '正在发送汇总…'
+  try {
+    const response = await fetch(`${API}/api/digest/test`, { method: 'POST' })
+    const result = await response.json()
+    notifyInfo.textContent = result.ok
+      ? `汇总已发送（${result.sessions ?? 0} 个会话）`
       : `发送失败：${result.error ?? result.skipped ?? `HTTP ${result.status ?? '?'}`}`
   } catch (error) {
     notifyInfo.textContent = `发送失败：${error && error.message ? error.message : error}`

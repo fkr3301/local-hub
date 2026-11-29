@@ -16,7 +16,7 @@ import { qoderAdapter } from './adapters/qoder.mjs'
 import { workbuddyAdapter } from './adapters/workbuddy.mjs'
 import { dshAdapter } from './adapters/dsh.mjs'
 import { customAdapter, readSources, writeSources, ID_PATTERN, SOURCES_FILE } from './adapters/custom.mjs'
-import { sendNotify, formatAttention, formatCompletion } from './lib/notify.mjs'
+import { sendNotify, formatAttention, formatCompletion, formatDigest } from './lib/notify.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.LOCAL_HUB_PORT ?? 7801)
@@ -145,17 +145,68 @@ async function notifyChanges(payload) {
   }
 
   try {
+    const publicUrl = typeof config?.publicUrl === 'string' ? config.publicUrl : ''
     if (fresh.length > 0) {
-      const result = await sendNotify(channel, formatAttention(fresh))
+      const result = await sendNotify(channel, formatAttention(fresh, publicUrl))
       console.log(`local-hub: notify attention ${JSON.stringify(result)}`)
     }
     if (channel.notifyCompletion !== false && finished.length > 0) {
-      const result = await sendNotify(channel, formatCompletion(finished))
+      const result = await sendNotify(channel, formatCompletion(finished, publicUrl))
       console.log(`local-hub: notify completion ${JSON.stringify(result)}`)
     }
   } catch (error) {
     console.log(`local-hub: notify failed ${error instanceof Error ? error.message : String(error)}`)
   }
+}
+
+/* ------------------------------------------------------------------ digest */
+
+const digestTimer = { handle: null }
+
+/** Schedule the daily digest at the configured local hour. */
+async function scheduleDigest() {
+  if (digestTimer.handle !== null) clearTimeout(digestTimer.handle)
+  digestTimer.handle = null
+  const config = await readConfig()
+  const digest = config?.digest ?? {}
+  if (digest.enabled === false) return
+  const hour = Number.isInteger(digest.hour) ? Math.min(23, Math.max(0, digest.hour)) : 9
+  const now = new Date()
+  const next = new Date(now)
+  next.setHours(hour, 0, 0, 0)
+  if (next.getTime() <= now.getTime()) next.setDate(next.getDate() + 1)
+  digestTimer.handle = setTimeout(async () => {
+    await sendDigest()
+    await scheduleDigest()
+  }, next.getTime() - now.getTime())
+  digestTimer.handle.unref?.()
+  console.log(`local-hub: digest scheduled for ${next.toLocaleString('zh-CN')}`)
+}
+
+/** Build and send the "yesterday" summary through the configured channel. */
+async function sendDigest() {
+  const config = await readConfig()
+  const channel = config?.notify ?? null
+  if (channel === null || typeof channel !== 'object' || channel.type === 'none' || channel.type === '') {
+    return { skipped: '未配置推送渠道' }
+  }
+  const payload = await listAll()
+  const start = new Date()
+  start.setDate(start.getDate() - 1)
+  start.setHours(0, 0, 0, 0)
+  const end = new Date(start)
+  end.setDate(end.getDate() + 1)
+  const rows = (payload.sessions ?? []).filter((session) => typeof session.updatedAt === 'number'
+    && session.updatedAt >= start.getTime()
+    && session.updatedAt < end.getTime())
+  const message = formatDigest({
+    date: `${start.getMonth() + 1}月${start.getDate()}日`,
+    rows,
+    attention: payload.attention ?? [],
+  }, config?.publicUrl ?? '')
+  const result = await sendNotify(channel, message)
+  await writeConfig({ ...config, digest: { ...(config?.digest ?? {}), lastSentAt: new Date().toISOString() } })
+  return { ...result, sessions: rows.length }
 }
 
 /** Debounced rebuild after a filesystem change. */
@@ -521,7 +572,17 @@ async function handle(request, response) {
           notifyCompletion: raw.notifyCompletion !== false,
         }
       }
+      if ('publicUrl' in body) next.publicUrl = String(body.publicUrl ?? '').trim().replace(/\/+$/u, '')
+      if ('digest' in body) {
+        const raw = body.digest ?? {}
+        next.digest = {
+          ...(next.digest ?? {}),
+          enabled: raw.enabled !== false,
+          hour: Number.isInteger(raw.hour) ? Math.min(23, Math.max(0, raw.hour)) : 9,
+        }
+      }
       await writeConfig(next)
+      await scheduleDigest()
       sendJson(response, 200, { file: CONFIG_FILE, config: next })
       return
     }
@@ -544,6 +605,14 @@ async function handle(request, response) {
       body: '如果你在手机上看到这条，说明通道可用。',
     })
     sendJson(response, 200, { channel: channel.type, ...result })
+    return
+  }
+  if (route === '/api/digest/test') {
+    if (method !== 'POST') {
+      sendJson(response, 405, { error: `方法不支持：${method}` })
+      return
+    }
+    sendJson(response, 200, await sendDigest())
     return
   }
   if (route === '/api/backup') {
@@ -645,6 +714,7 @@ server.listen(PORT, HOST, () => {
     }
   }
   startWatchers()
+  void scheduleDigest()
   // A slow tick keeps DSH liveness fresh even when nothing on disk changes.
   setInterval(() => { void refreshAndPush() }, 4000).unref?.()
 })

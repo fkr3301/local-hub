@@ -80,7 +80,16 @@ Behaviour: new or escalated attention items are pushed once per 30 minutes per s
 completion notices are on by default and can be turned off. Messages are batched, so ten sessions
 failing at once is one notification, not ten.
 
-`config.json` is git-ignored — webhook URLs and bot tokens never enter the repository.
+**Tap to open.** Fill in *手机访问地址* (`publicUrl`) and every message carries a link back to the
+session — ntfy uses the `Click` header, Bark and the generic webhook get a `url` field, WeCom renders
+a markdown link, Telegram an HTML anchor. The page understands `/?open=<platform>&id=<session>` and
+opens that drawer directly.
+
+**Daily digest.** At 09:00 local (configurable `digest.hour`, toggle with `digest.enabled`) the hub
+sends yesterday's summary: sessions touched, completed, failed, per-platform breakdown and the top
+five items still waiting for you — each with the same deep link. `POST /api/digest/test` sends one now.
+
+`config.json` is git-ignored — webhook URLs, bot tokens and the public URL never enter the repository.
 
 ## What it reads
 

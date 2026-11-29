@@ -2,6 +2,18 @@
 
 All notable changes to `local-hub`. Dates are local (Asia/Shanghai).
 
+## v1.3.0 — 2026-11-29
+
+Deep links and the daily digest.
+
+- Every push now carries a link back to its session (`/?open=<platform>&id=<session>`); rendered as
+  ntfy `Click`, Bark/generic `url`, WeCom markdown link, Telegram HTML anchor. The page opens that
+  drawer on load.
+- `config.publicUrl` decides the link host; empty means messages go out without links.
+- Daily digest at 09:00 local (`config.digest.hour`, `digest.enabled`): yesterday's sessions,
+  completion/failure counts, per-platform breakdown and the five oldest waiting items, each linked.
+- `POST /api/digest/test`; the source dialog gains the public URL field and digest controls.
+
 ## v1.2.0 — 2026-11-29
 
 Push notifications to the phone.
