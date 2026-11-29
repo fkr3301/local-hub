@@ -56,21 +56,24 @@ function describe(record) {
       : null
   switch (record.type) {
     case 'user':
-      return { at, kind: 'message', role: 'user', text: clip(`你：${contentText(record.message)}`) }
-    case 'assistant':
-      return { at, kind: 'message', role: 'assistant', text: clip(`Qoder：${contentText(record.message)}`) }
+    case 'assistant': {
+      const role = record.type === 'user' ? 'user' : 'assistant'
+      const text = contentText(record.message).trim()
+      if (text === '') return { at, kind: 'empty', role, noise: true, text: '（非文字消息）' }
+      return { at, kind: 'message', role, text: clip(`${role === 'user' ? '你' : 'Qoder'}：${text}`) }
+    }
     case 'attachment':
-      return { at, kind: 'attachment', text: clip(record.attachment?.content ?? record.attachment?.name ?? '附件') }
+      return { at, kind: 'attachment', noise: true, text: clip(record.attachment?.content ?? record.attachment?.name ?? '附件') }
     case 'runtime-config':
-      return { at, kind: 'config', text: clip(`模型 ${record.model ?? '未知'}`) }
+      return { at, kind: 'config', noise: true, text: clip(`模型 ${record.model ?? '未知'}`) }
     case 'last-prompt':
-      return { at, kind: 'prompt', text: clip(record.lastPrompt ?? '') }
+      return { at, kind: 'prompt', noise: true, text: clip(record.lastPrompt ?? '') }
     case 'workspace-directories':
-      return { at, kind: 'context', text: clip(`工作目录 ${(record.directories ?? []).join(', ')}`) }
+      return { at, kind: 'context', noise: true, text: clip(`工作目录 ${(record.directories ?? []).join(', ')}`) }
     case 'active-leaf':
-      return { at, kind: 'leaf', text: '会话焦点切换' }
+      return { at, kind: 'leaf', noise: true, text: '会话焦点切换' }
     default:
-      return { at, kind: typeof record.type === 'string' ? record.type : 'unknown', text: '' }
+      return { at, kind: typeof record.type === 'string' ? record.type : 'unknown', noise: true, text: '' }
   }
 }
 

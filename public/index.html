@@ -344,6 +344,7 @@ let selected = null
 let selectedPlatform = 'dsh'
 let lastError = null
 let live = false
+let showAllEvents = false
 let detailHtml = ''
 const deepLink = (() => {
   const params = new URLSearchParams(location.search)
@@ -776,10 +777,14 @@ async function loadDetail() {
   try {
     const data = await apiJson(`/api/session?platform=${encodeURIComponent(selectedPlatform)}&id=${encodeURIComponent(selected)}`)
     const head = data.session ?? {}
-    const events = (data.events ?? []).slice(-100)
+    const allEvents = data.events ?? []
+    const visible = (showAllEvents ? allEvents : allEvents.filter((event) => !event.noise && !event.synthetic)).slice(-120)
+    const hiddenCount = allEvents.length - visible.length
     detailEl.innerHTML = `
       <button class="plain detail-close" id="detail-close">关闭</button>
       <h2><span class="tag">${esc(platformLabel(selectedPlatform))}</span>${esc(head.title ?? selected)}</h2>
+      <div class="kv"><b>事件</b><span>${visible.length} 条${!showAllEvents && hiddenCount > 0 ? `（已隐藏 ${hiddenCount} 条系统/工具记录）` : ''}
+        <button class="plain" id="toggle-events" style="margin-left:6px;height:auto;padding:1px 7px">${showAllEvents ? '只看对话' : '看全部'}</button></span></div>
       <div class="kv"><b>状态</b><span>${esc(LABEL[head.status] ?? head.status ?? '')}${head.model ? ` · ${esc(head.model)}` : ''}</span></div>
       ${head.attention ? `<div class="reasons">${head.attention.reasons.map((reason) => `<div data-level="${esc(head.attention.level)}">⚠ ${esc(reason)}</div>`).join('')}</div>` : ''}
       <div class="kv"><b>目录</b><span style="overflow-wrap:anywhere">${esc(head.cwd ?? '—')}</span></div>
@@ -787,11 +792,18 @@ async function loadDetail() {
       ${data.transcriptPath ? `<div class="kv"><b>来源</b><span style="overflow-wrap:anywhere">${esc(data.transcriptPath)}</span></div>` : ''}
       ${data.note ? `<div class="kv"><b>说明</b><span>${esc(data.note)}</span></div>` : ''}
       <ul class="events">
-        ${events.map((e) => `<li data-k="${esc(e.kind)}" data-mine="${e.role === 'user'}"><span class="t">${clock(e.at)}</span><span class="k">${e.role === 'user' ? '你说' : esc(e.kind)}</span><span class="x">${esc(e.text)}</span></li>`).join('')}
+        ${visible.length === 0
+          ? '<li style="grid-template-columns:1fr;color:var(--faint)">这条会话没有可读的对话内容，点“看全部”可查看原始事件</li>'
+          : visible.map((e) => `<li data-k="${esc(e.kind)}" data-mine="${e.role === 'user'}"><span class="t">${clock(e.at)}</span><span class="k">${e.role === 'user' ? '你说' : esc(e.kind)}</span><span class="x">${esc(e.text)}</span></li>`).join('')}
       </ul>`
     detailEl.dataset.open = 'true'
     const closeButton = document.getElementById('detail-close')
     if (closeButton) closeButton.addEventListener('click', () => { detailEl.dataset.open = 'false' })
+    const toggleButton = document.getElementById('toggle-events')
+    if (toggleButton) toggleButton.addEventListener('click', () => {
+      showAllEvents = !showAllEvents
+      void loadDetail()
+    })
   } catch (error) {
     detailEl.innerHTML = `<button class="plain detail-close" id="detail-close">关闭</button><div class="err">读取失败：${esc(error)}</div>`
     detailEl.dataset.open = 'true'

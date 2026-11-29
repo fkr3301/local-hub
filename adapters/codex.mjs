@@ -177,17 +177,41 @@ function describeEvent(at, payload) {
     case 'turn_aborted':
       return { at, kind: 'abort', text: `轮次中断${payload.reason ? `：${clip(payload.reason, 80)}` : ''}` }
     case 'token_count':
-      return { at, kind: 'usage', text: usageText(payload) }
+      return { at, kind: 'usage', noise: true, text: usageText(payload) }
     case 'thread_settings_applied':
-      return { at, kind: 'settings', text: '应用线程设置' }
+      return { at, kind: 'settings', noise: true, text: '应用线程设置' }
     case 'item_completed': {
       const item = payload.item ?? payload
       const label = item?.type ?? item?.item_type ?? 'item'
-      return { at, kind: 'item', text: `条目完成：${clip(label, 60)}` }
+      return { at, kind: 'item', noise: true, text: `条目完成：${clip(label, 60)}` }
     }
     default:
-      return { at, kind: 'event', text: clip(kind, 80) }
+      return { at, kind: 'event', noise: true, text: clip(kind, 80) }
   }
+}
+
+/** Codex injects fake user turns (environment, permissions, aborted markers). */
+const SYNTHETIC_PREFIXES = [
+  '<environment_context',
+  '<user_instructions',
+  '<turn_aborted',
+  '<permissions',
+  '<skills_instructions',
+  '<system',
+  '<developer',
+  '<agent',
+  '<user_shell',
+  '<workspace',
+  '<current_date',
+]
+
+/** Whether a "user" message is really machine-generated context. */
+function isSynthetic(text) {
+  const trimmed = String(text ?? '').trimStart().toLowerCase()
+  if (SYNTHETIC_PREFIXES.some((prefix) => trimmed.startsWith(prefix))) return true
+  if (trimmed.startsWith('the following is the codex agent history')) return true
+  if (trimmed.startsWith('## computer and browser use')) return true
+  return false
 }
 
 /** Describe one `response_item` record. */
@@ -196,24 +220,28 @@ function describeItem(at, payload) {
   switch (kind) {
     case 'message': {
       const role = typeof payload.role === 'string' ? payload.role : 'assistant'
-      const text = contentText(payload.content)
-      if (role === 'developer' || role === 'system') {
-        return { at, kind: 'instructions', role, text: clip(`[${role}] ${text}`, 180) }
+      const text = contentText(payload.content).trim()
+      if (text === '') return { at, kind: 'empty', role, noise: true, text: '（非文字消息）' }
+      if (role !== 'user' && role !== 'assistant') {
+        return { at, kind: 'instructions', role, noise: true, text: clip(`[${role}] ${text}`, 180) }
+      }
+      if (role === 'user' && isSynthetic(text)) {
+        return { at, kind: 'system-injected', role, synthetic: true, noise: true, text: clip(text, 120) }
       }
       return { at, kind: 'message', role, text: clip(`${role === 'user' ? '你' : '助手'}：${text}`) }
     }
     case 'reasoning':
-      return { at, kind: 'reasoning', text: clip(contentText(payload.summary ?? payload.content) || '思考') }
+      return { at, kind: 'reasoning', noise: true, text: clip(contentText(payload.summary ?? payload.content) || '思考') }
     case 'function_call':
     case 'custom_tool_call': {
       const name = payload.name ?? payload.tool_name ?? 'tool'
-      return { at, kind: 'tool', text: clip(`${name} ${payload.arguments ?? payload.input ?? ''}`) }
+      return { at, kind: 'tool', noise: true, text: clip(`${name} ${payload.arguments ?? payload.input ?? ''}`) }
     }
     case 'function_call_output':
     case 'custom_tool_call_output':
-      return { at, kind: 'tool-result', text: clip(payload.output ?? payload.content ?? '结果') }
+      return { at, kind: 'tool-result', noise: true, text: clip(payload.output ?? payload.content ?? '结果') }
     default:
-      return { at, kind: 'item', text: clip(kind, 80) }
+      return { at, kind: 'item', noise: true, text: clip(kind, 80) }
   }
 }
 
@@ -223,19 +251,19 @@ function describe(record) {
   const at = typeof record.timestamp === 'string' ? Date.parse(record.timestamp) : null
   switch (record.type) {
     case 'session_meta':
-      return { at, kind: 'session', text: `会话开始${payload.model ? ` · ${payload.model}` : ''}` }
+      return { at, kind: 'session', noise: true, text: `会话开始${payload.model ? ` · ${payload.model}` : ''}` }
     case 'turn_context':
-      return { at, kind: 'turn', text: clip(`轮次 ${payload.turn_id ?? ''} · ${payload.cwd ?? ''}`) }
+      return { at, kind: 'turn', noise: true, text: clip(`轮次 ${payload.turn_id ?? ''} · ${payload.cwd ?? ''}`) }
     case 'world_state':
-      return { at, kind: 'context', text: '环境状态快照' }
+      return { at, kind: 'context', noise: true, text: '环境状态快照' }
     case 'event_msg':
       return describeEvent(at, payload)
     case 'response_item':
       return describeItem(at, payload)
     case 'token_usage_record':
-      return { at, kind: 'usage', text: usageText(payload) }
+      return { at, kind: 'usage', noise: true, text: usageText(payload) }
     default:
-      return { at, kind: typeof record.type === 'string' ? record.type : 'unknown', text: '' }
+      return { at, kind: typeof record.type === 'string' ? record.type : 'unknown', noise: true, text: '' }
   }
 }
 
