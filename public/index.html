@@ -102,6 +102,31 @@
     #canvas { -webkit-overflow-scrolling: touch; }
   }
   .detail-close { display: none; position: sticky; top: 0; float: right; margin: 0 0 8px 8px; z-index: 2; background: var(--panel); }
+
+  /* phone layout: a plain vertical list instead of the wide canvas */
+  .m-list { display: flex; flex-direction: column; gap: 16px; padding: 10px 12px 28px; }
+  .m-group { display: flex; flex-direction: column; gap: 8px; }
+  .m-head { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13px; color: var(--dim); }
+  .m-card { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .m-card[data-selected="true"] { border-color: var(--accent); }
+  .m-card[data-attention="failed"] { border-color: color-mix(in srgb, var(--err) 60%, var(--line)); }
+  .m-card[data-attention="blocked"], .m-card[data-attention="stale"], .m-card[data-attention="unfinished"] { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+  .m-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .m-title { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m-meta { color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .m-chip { max-width: 100%; padding: 2px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .m-chip[data-s="running"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+  .m-chip[data-s="completed"] { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
+  .m-chip[data-s="failed"] { color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, var(--line)); }
+  @media (max-width: 720px) {
+    header { gap: 6px; padding: 8px 10px; }
+    h1 { font-size: 13.5px; }
+    #counts, #live { display: none; }
+    #q { flex: 1; min-width: 96px; }
+    #density { display: none; }
+    .chip-btn { height: 26px; padding: 0 8px; font-size: 11.5px; }
+  }
   .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; place-items: center; z-index: 20; }
   .modal[data-open="true"] { display: grid; }
   .modal-body { width: min(620px, calc(100% - 32px)); max-height: 86vh; overflow: auto; padding: 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 24px 64px rgba(0,0,0,.35); }
@@ -318,7 +343,7 @@ function matches(s) {
 /** Visible sessions grouped by platform, capped unless "显示全部". */
 function groups() {
   const rows = sessions.filter(matches)
-  const cap = densityEl.value === 'all' ? Infinity : 8
+  const cap = isMobile() || densityEl.value === 'all' ? Infinity : 8
   const out = []
   for (const id of platformOrder()) {
     const all = rows
@@ -388,12 +413,24 @@ function renderChips() {
   }
 }
 
+const MOBILE = window.matchMedia('(max-width: 720px)')
+
+function isMobile() {
+  return MOBILE.matches
+}
+
 function render() {
-  const model = layout()
   const running = sessions.filter((s) => s.status === 'running').length
   countsEl.textContent = `${sessions.length} 个会话 · 运行中 ${running}`
   stampEl.textContent = lastError ? `刷新失败：${lastError}` : `更新于 ${clock(Date.now())}`
 
+  // Phones get a vertical list: the canvas is wider than the screen and cannot fit.
+  if (isMobile()) {
+    renderMobile()
+    return
+  }
+
+  const model = layout()
   planeEl.style.width = `${model.width}px`
   planeEl.style.height = `${model.height}px`
   const parts = []
@@ -437,6 +474,40 @@ function render() {
     el.addEventListener('click', () => {
       select(el.dataset.platform, el.dataset.id)
     })
+  }
+}
+
+function renderMobile() {
+  planeEl.style.width = ''
+  planeEl.style.height = ''
+  const groupsList = groups()
+  if (groupsList.length === 0) {
+    planeEl.innerHTML = `<div class="empty">${sessions.length === 0 ? '没有发现任何平台的会话' : '没有匹配的会话'}</div>`
+    return
+  }
+  planeEl.innerHTML = `<div class="m-list">${groupsList.map((group) => `
+    <section class="m-group">
+      <div class="m-head">
+        <span class="dot ${group.running > 0 ? 'running' : 'idle'}"></span>
+        ${esc(platformLabel(group.platform))}
+        <span class="stat">${group.total}${group.running > 0 ? ` · ${group.running} 在跑` : ''}</span>
+      </div>
+      ${group.sessions.map((s) => `
+        <div class="m-card" data-id="${esc(s.id)}" data-platform="${esc(s.platform)}" data-selected="${selected === s.id}"
+             data-attention="${esc(s.attention ? s.attention.level : 'none')}">
+          <div class="m-row">
+            <span class="dot ${esc(s.status)}"></span>
+            <span class="m-title">${esc(s.title)}</span>
+            ${s.attention ? `<span class="badge-alert" data-level="${esc(s.attention.level)}">${esc(LEVEL_TEXT[s.attention.level] ?? s.attention.level)}</span>` : ''}
+          </div>
+          <div class="m-meta">${esc(counterText(s))} · ${esc(LABEL[s.status] ?? s.status)} · ${rel(s.updatedAt)}</div>
+          <div class="m-chips">
+            ${(s.flow ?? []).slice(0, 6).map((node) => `<span class="m-chip" data-s="${esc(node.status)}">${esc(node.label)}${node.detail ? ` · ${esc(String(node.detail).slice(0, 36))}` : ''}</span>`).join('')}
+          </div>
+        </div>`).join('')}
+    </section>`).join('')}</div>`
+  for (const card of planeEl.querySelectorAll('.m-card')) {
+    card.addEventListener('click', () => select(card.dataset.platform, card.dataset.id))
   }
 }
 
