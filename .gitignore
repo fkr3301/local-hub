@@ -12,3 +12,4 @@ cloudflared.exe
 .DS_Store
 Thumbs.db
 desktop.ini
+tunnel-url.txt
