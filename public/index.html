@@ -127,6 +127,15 @@
     #density { display: none; }
     .chip-btn { height: 26px; padding: 0 8px; font-size: 11.5px; }
   }
+  #toast {
+    position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 12px);
+    max-width: calc(100% - 40px); padding: 9px 14px; border-radius: 999px;
+    background: var(--panel); border: 1px solid var(--line); color: var(--text);
+    font-size: 12.5px; box-shadow: 0 10px 30px rgba(0,0,0,.28);
+    opacity: 0; pointer-events: none; transition: opacity .16s ease, transform .16s ease; z-index: 40;
+  }
+  #toast[data-show="true"] { opacity: 1; transform: translate(-50%, 0); }
+  .m-card, .card { -webkit-touch-callout: none; }
   .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; place-items: center; z-index: 20; }
   .modal[data-open="true"] { display: grid; }
   .modal-body { width: min(620px, calc(100% - 32px)); max-height: 86vh; overflow: auto; padding: 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 24px 64px rgba(0,0,0,.35); }
@@ -173,6 +182,7 @@
   <section id="canvas"><div id="banner" class="err" style="display:none"></div><div class="plane" id="plane"></div></section>
   <aside id="detail"><div class="empty">点一张会话卡片看执行过程</div></aside>
 </main>
+<div id="toast" data-show="false"></div>
 <div class="modal" id="modal" data-open="false">
   <div class="modal-body">
     <h3>添加来源 · 把任意 agent 的对话接进来</h3>
@@ -419,6 +429,105 @@ function isMobile() {
   return MOBILE.matches
 }
 
+/** Shareable link that opens one session on whatever host the phone is using. */
+function sessionLink(platform, id) {
+  const base = location.href.split('?')[0].split('#')[0]
+  return `${base}?open=${encodeURIComponent(platform)}&id=${encodeURIComponent(id)}`
+}
+
+/** Copy text, falling back to a temporary textarea outside secure contexts (plain http LAN). */
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    /* fall through to the legacy path */
+  }
+  try {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.top = '-1000px'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    area.setSelectionRange(0, area.value.length)
+    const ok = document.execCommand('copy')
+    document.body.removeChild(area)
+    return ok
+  } catch {
+    return false
+  }
+}
+
+let toastTimer = null
+function showToast(text) {
+  const el = document.getElementById('toast')
+  if (el === null) return
+  el.textContent = text
+  el.dataset.show = 'true'
+  if (toastTimer !== null) clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { el.dataset.show = 'false' }, 2200)
+}
+
+/**
+ * Long-press (touch) or press-and-hold (mouse) a card to copy its link.
+ * A press that fires suppresses the following click so the drawer does not open.
+ */
+function attachLongPress(element, platform, id) {
+  let timer = null
+  let fired = false
+  let startX = 0
+  let startY = 0
+
+  const cancel = () => {
+    if (timer !== null) {
+      clearTimeout(timer)
+      timer = null
+    }
+  }
+  const begin = (event) => {
+    fired = false
+    const point = event.touches ? event.touches[0] : event
+    startX = point.clientX
+    startY = point.clientY
+    cancel()
+    timer = setTimeout(async () => {
+      timer = null
+      fired = true
+      const ok = await copyText(sessionLink(platform, id))
+      showToast(ok ? '已复制会话链接' : '复制失败，请手动复制地址栏')
+      if (window.navigator.vibrate) window.navigator.vibrate(18)
+    }, 550)
+  }
+  const move = (event) => {
+    const point = event.touches ? event.touches[0] : event
+    if (Math.abs(point.clientX - startX) > 10 || Math.abs(point.clientY - startY) > 10) cancel()
+  }
+  element.addEventListener('touchstart', begin, { passive: true })
+  element.addEventListener('touchmove', move, { passive: true })
+  element.addEventListener('touchend', cancel)
+  element.addEventListener('touchcancel', cancel)
+  element.addEventListener('mousedown', begin)
+  element.addEventListener('mousemove', move)
+  element.addEventListener('mouseup', cancel)
+  element.addEventListener('mouseleave', cancel)
+  element.addEventListener('contextmenu', (event) => {
+    event.preventDefault()
+    void copyText(sessionLink(platform, id)).then((ok) => showToast(ok ? '已复制会话链接' : '复制失败，请手动复制地址栏'))
+  })
+  element.addEventListener('click', (event) => {
+    if (fired) {
+      event.stopPropagation()
+      event.preventDefault()
+      fired = false
+    }
+  }, true)
+}
+
 function render() {
   const running = sessions.filter((s) => s.status === 'running').length
   countsEl.textContent = `${sessions.length} 个会话 · 运行中 ${running}`
@@ -475,6 +584,9 @@ function render() {
       select(el.dataset.platform, el.dataset.id)
     })
   }
+  for (const el of planeEl.querySelectorAll('.card')) {
+    attachLongPress(el, el.dataset.platform, el.dataset.id)
+  }
 }
 
 function renderMobile() {
@@ -508,6 +620,7 @@ function renderMobile() {
     </section>`).join('')}</div>`
   for (const card of planeEl.querySelectorAll('.m-card')) {
     card.addEventListener('click', () => select(card.dataset.platform, card.dataset.id))
+    attachLongPress(card, card.dataset.platform, card.dataset.id)
   }
 }
 
