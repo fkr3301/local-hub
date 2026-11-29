@@ -16,6 +16,7 @@ import { qoderAdapter } from './adapters/qoder.mjs'
 import { workbuddyAdapter } from './adapters/workbuddy.mjs'
 import { dshAdapter } from './adapters/dsh.mjs'
 import { customAdapter, readSources, writeSources, ID_PATTERN, SOURCES_FILE } from './adapters/custom.mjs'
+import { sendNotify, formatAttention, formatCompletion } from './lib/notify.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.LOCAL_HUB_PORT ?? 7801)
@@ -84,6 +85,7 @@ async function refreshAndPush() {
     if (signature !== lastSignature) {
       lastSignature = signature
       broadcast(payload)
+      await notifyChanges(payload)
     }
   } catch {
     /* a failed build keeps the previous snapshot on screen */
@@ -93,6 +95,66 @@ async function refreshAndPush() {
       dirty = false
       setTimeout(() => { void refreshAndPush() }, 200).unref?.()
     }
+  }
+}
+
+/* ------------------------------------------------------------------ notify */
+
+const LEVEL_RANK = { failed: 4, blocked: 3, stale: 2, unfinished: 1 }
+let previousAttention = new Map()
+let previousRunning = new Set()
+let notifyPrimed = false
+const notifiedKeys = new Map()
+
+/** Turn snapshot changes into phone notifications (new / escalated / finished). */
+async function notifyChanges(payload) {
+  const currentAttention = new Map((payload.attention ?? []).map((item) => [item.id, item]))
+  const currentRunning = new Set((payload.sessions ?? []).filter((session) => session.status === 'running').map((session) => session.id))
+
+  const events = []
+  for (const [id, item] of currentAttention) {
+    const previous = previousAttention.get(id)
+    if (previous === undefined) events.push({ kind: 'new', item })
+    else if ((LEVEL_RANK[item.level] ?? 0) > (LEVEL_RANK[previous.level] ?? 0)) events.push({ kind: 'escalate', item })
+  }
+  const finished = [...previousRunning]
+    .filter((id) => !currentRunning.has(id))
+    .map((id) => (payload.sessions ?? []).find((session) => session.id === id))
+    .filter(Boolean)
+
+  previousAttention = currentAttention
+  previousRunning = currentRunning
+  if (!notifyPrimed) {
+    // First snapshot only establishes the baseline; nobody wants 6 pushes at boot.
+    notifyPrimed = true
+    return
+  }
+
+  const config = await readConfig()
+  const channel = config?.notify ?? null
+  if (channel === null || typeof channel !== 'object' || channel.type === 'none' || channel.type === '') return
+
+  const now = Date.now()
+  const fresh = []
+  for (const event of events) {
+    const key = `${event.item.id}:${event.item.level}`
+    const last = notifiedKeys.get(key) ?? 0
+    if (now - last < 30 * 60 * 1000) continue
+    notifiedKeys.set(key, now)
+    fresh.push(event)
+  }
+
+  try {
+    if (fresh.length > 0) {
+      const result = await sendNotify(channel, formatAttention(fresh))
+      console.log(`local-hub: notify attention ${JSON.stringify(result)}`)
+    }
+    if (channel.notifyCompletion !== false && finished.length > 0) {
+      const result = await sendNotify(channel, formatCompletion(finished))
+      console.log(`local-hub: notify completion ${JSON.stringify(result)}`)
+    }
+  } catch (error) {
+    console.log(`local-hub: notify failed ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 
@@ -449,11 +511,39 @@ async function handle(request, response) {
       const current = await readConfig()
       const next = { ...current }
       if ('backupDir' in body) next.backupDir = String(body.backupDir ?? '').trim()
+      if ('notify' in body) {
+        const raw = body.notify ?? {}
+        next.notify = {
+          type: String(raw.type ?? 'none').trim(),
+          url: String(raw.url ?? '').trim(),
+          token: String(raw.token ?? '').trim(),
+          chatId: String(raw.chatId ?? '').trim(),
+          notifyCompletion: raw.notifyCompletion !== false,
+        }
+      }
       await writeConfig(next)
       sendJson(response, 200, { file: CONFIG_FILE, config: next })
       return
     }
     sendJson(response, 405, { error: `方法不支持：${method}` })
+    return
+  }
+  if (route === '/api/notify/test') {
+    if (method !== 'POST') {
+      sendJson(response, 405, { error: `方法不支持：${method}` })
+      return
+    }
+    const config = await readConfig()
+    const channel = config?.notify ?? null
+    if (channel === null || channel.type === 'none' || channel.type === '') {
+      sendJson(response, 200, { ok: false, error: '还没有配置推送渠道' })
+      return
+    }
+    const result = await sendNotify(channel, {
+      title: 'local-hub 测试推送',
+      body: '如果你在手机上看到这条，说明通道可用。',
+    })
+    sendJson(response, 200, { channel: channel.type, ...result })
     return
   }
   if (route === '/api/backup') {

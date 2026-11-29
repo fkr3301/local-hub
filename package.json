@@ -1,6 +1,6 @@
 ﻿{
   "name": "local-hub",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": false,
   "type": "module",
   "description": "Read-only local dashboard for AI coding agent sessions (DSH, Codex, Qoder, WorkBuddy, plus your own JSONL/JSON transcripts).",
@@ -39,4 +39,5 @@
     "LICENSE"
   ]
 }
+
 

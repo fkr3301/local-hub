@@ -2,6 +2,16 @@
 
 All notable changes to `local-hub`. Dates are local (Asia/Shanghai).
 
+## v1.2.0 — 2026-11-29
+
+Push notifications to the phone.
+
+- `lib/notify.mjs` with five channels: ntfy, Bark, WeCom group bot, Telegram bot, generic webhook.
+- The hub diffs every snapshot: **new** or **escalated** attention items push once per session+level
+  per 30 minutes, batched into one message; a running session that stops pushes a completion notice
+  (toggleable).
+- `POST /api/notify/test`; `notify` block in `config.json`; settings in the source dialog.
+
 ## v1.1.0 — 2026-11-29
 
 Phone / LAN access.

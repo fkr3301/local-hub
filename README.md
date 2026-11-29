@@ -62,6 +62,26 @@ New-NetFirewallRule -DisplayName "local-hub 7801" -Direction Inbound -Action All
 On a network you do not trust, skip the open port and use a private tunnel (Tailscale, or
 `cloudflared tunnel --url http://127.0.0.1:7801`) instead.
 
+## Push notifications
+
+The hub can POST to a push channel whenever something new needs you (a session fails, a task gets
+blocked, a session goes quiet) and when a running session finishes. Configure it in **＋ source →
+推送** or `config.json`; `POST /api/notify/test` sends a sample, and `GET /api/notify/test` is not a thing.
+
+| Channel | What to fill in | Notes |
+|---|---|---|
+| **ntfy** | `https://ntfy.sh/<your-topic>` | Install the ntfy app, subscribe to the same topic. No account. Self-hostable. |
+| **Bark** | `https://api.day.app/<your-key>` | iOS only; the key comes from the Bark app. |
+| **WeCom bot** | the group-bot webhook URL | Works in mainland China without a VPN; create a group bot in 企业微信. |
+| **Telegram** | bot token + chat id | `@BotFather` creates the bot; send it one message, then read `getUpdates` for the chat id. |
+| **Generic webhook** | any URL | Receives `{ title, body, at, source }` as JSON — wire it into anything. |
+
+Behaviour: new or escalated attention items are pushed once per 30 minutes per session+level;
+completion notices are on by default and can be turned off. Messages are batched, so ten sessions
+failing at once is one notification, not ten.
+
+`config.json` is git-ignored — webhook URLs and bot tokens never enter the repository.
+
 ## What it reads
 
 | Platform | On-disk source | Granularity |

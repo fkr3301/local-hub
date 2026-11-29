@@ -58,6 +58,22 @@ New-NetFirewallRule -DisplayName "local-hub 7801" -Direction Inbound -Action All
 
 在不可信网络里（咖啡厅、公司访客 Wi-Fi）别开端口，改用私有隧道：Tailscale，或 `cloudflared tunnel --url http://127.0.0.1:7801`。
 
+## 手机推送
+
+有新情况时会主动发一条通知到你手机：会话失败、任务被阻塞、会话长时间没动静，默认还会在**会话跑完/停止**时提醒。配置入口在 **「＋ 来源」→ 推送**，改的是 `config.json`；保存后点「发一条测试」即可验证。
+
+| 渠道 | 填什么 | 说明 |
+|---|---|---|
+| **ntfy** | `https://ntfy.sh/你的topic` | 手机装 ntfy App、订阅同名 topic，无需账号，可自建服务端 |
+| **Bark** | `https://api.day.app/你的key` | 仅 iOS，key 在 Bark App 里看 |
+| **企业微信机器人** | 群机器人 webhook 地址 | 国内免翻墙，企业微信群里加“机器人”即可 |
+| **Telegram** | bot token + chat id | 找 `@BotFather` 建 bot，给它发条消息后用 `getUpdates` 拿 chat id |
+| **自定义 webhook** | 任意地址 | 收到 `{ title, body, at, source }` 的 JSON，可接自己的系统 |
+
+去重规则：同一条会话同一级别 30 分钟内只发一次；多条会合成一条消息（十件事一起失败也只响一次）。跑完提醒可以在表单里关掉。
+
+`config.json` 已在 `.gitignore` 里——webhook 密钥和 bot token 不会进仓库。
+
 ## 它读什么
 
 | 平台 | 数据来源 | 粒度 |
