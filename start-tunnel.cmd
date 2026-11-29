@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 rem 手机随时访问（不需要开防火墙）：先以手机模式启动集线器，再起一条 Cloudflare 临时隧道。
 rem 窗口里会打印 https://xxxx.trycloudflare.com 地址，把它连同 ?token=... 一起在手机上打开。
 cd /d "%~dp0"

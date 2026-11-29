@@ -1,4 +1,4 @@
-# 手机模式：监听局域网地址 + 口令保护。
+﻿# 手机模式：监听局域网地址 + 口令保护。
 # 双击 start-phone.cmd 运行；关闭窗口即停止服务。
 $ErrorActionPreference = 'Stop'
 Set-Location -Path $PSScriptRoot
