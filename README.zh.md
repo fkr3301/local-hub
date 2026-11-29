@@ -58,6 +58,15 @@ New-NetFirewallRule -DisplayName "local-hub 7801" -Direction Inbound -Action All
 
 在不可信网络里（咖啡厅、公司访客 Wi-Fi）别开端口，改用私有隧道：Tailscale，或 `cloudflared tunnel --url http://127.0.0.1:7801`。
 
+### 手机打不开？按顺序查三件事
+
+1. **服务是否监听在局域网地址**：`Get-NetTCPConnection -LocalPort 7801 -State Listen` 应该显示 `0.0.0.0`，如果是 `127.0.0.1` 就只有本机能访问。Windows 上直接用 `start-phone.cmd`——它会绑 `0.0.0.0`、首次生成随机口令存到 `phone-token.txt`，并打印所有可用地址。
+2. **Windows 防火墙是否放行**：连的是「公用网络」时默认拦截，而且没有 7801 的规则。用管理员 PowerShell 执行一次：
+   `New-NetFirewallRule -DisplayName "local-hub 7801" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 7801`
+3. **手机是否和电脑在同一网络**：有些 Wi-Fi 开了“客户端隔离”，同网也互相访问不了。
+
+上面三件做不到时（访客 Wi-Fi、没管理员权限、手机用的是流量），直接走隧道：双击 `start-tunnel.cmd`（需要目录里有 `cloudflared.exe`），它会以手机模式启动集线器并开一条 Cloudflare 临时隧道，打印出 `https://<随机>.trycloudflare.com`。第一次访问在后面加 `?token=<phone-token.txt 里的口令>`，之后靠 cookie。这个地址是公网可访问的，**口令必填**，且隧道每次重启地址都会变。
+
 ## 手机推送
 
 有新情况时会主动发一条通知到你手机：会话失败、任务被阻塞、会话长时间没动静，默认还会在**会话跑完/停止**时提醒。配置入口在 **「＋ 来源」→ 推送**，改的是 `config.json`；保存后点「发一条测试」即可验证。

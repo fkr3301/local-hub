@@ -62,6 +62,25 @@ New-NetFirewallRule -DisplayName "local-hub 7801" -Direction Inbound -Action All
 On a network you do not trust, skip the open port and use a private tunnel (Tailscale, or
 `cloudflared tunnel --url http://127.0.0.1:7801`) instead.
 
+### If the phone cannot open the page
+
+Three things must all be true; check them in this order:
+
+1. **The server listens on the LAN, not just loopback.** `Get-NetTCPConnection -LocalPort 7801 -State Listen`
+   must show `0.0.0.0`, not `127.0.0.1`. Use `start-phone.cmd` (Windows) — it binds `0.0.0.0`,
+   creates a random token once in `phone-token.txt`, and prints every address the phone can use.
+2. **Windows Firewall lets the port in.** On a `Public` Wi-Fi profile inbound is blocked by default and
+   there is no rule for 7801. Elevated PowerShell, once:
+   `New-NetFirewallRule -DisplayName "local-hub 7801" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 7801`
+3. **The phone is on the same network** as that address (VPN/mesh networks with client isolation will
+   still refuse).
+
+When any of those cannot be satisfied — guest Wi-Fi, no admin rights, phone on mobile data — skip them
+all and use the tunnel: `start-tunnel.cmd` (needs `cloudflared.exe` in the folder) starts the hub in
+phone mode plus a Cloudflare quick tunnel and prints `https://<random>.trycloudflare.com`. Append
+`?token=<phone-token.txt>` the first time; the cookie then keeps working. The URL is public, so the
+token is mandatory and the URL changes every time the tunnel restarts.
+
 ## Push notifications
 
 The hub can POST to a push channel whenever something new needs you (a session fails, a task gets

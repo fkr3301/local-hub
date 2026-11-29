@@ -5,6 +5,8 @@ node_modules/
 sources.json
 config.json
 backups/
+phone-token.txt
+cloudflared.exe
 
 # OS noise
 .DS_Store
