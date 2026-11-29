@@ -1,24 +1,98 @@
 /**
  * DSH adapter — read-only.
  *
- * Primary source: the Agent Workbench plugin inside the running DSH process
- *   http://127.0.0.1:52749/api/workbench/snapshot   (roots, agents, team tasks)
+ * Primary source: the Agent Workbench plugin inside the running DSH process.
+ *   The desktop app picks a random port on every launch, so the base URL is
+ *   discovered: explicit DSH_HUB_URL first, then a probe of localhost listeners.
  * Fallback source: session logs on disk
  *   ~/.dsh/sessions/<encoded-workspace>/<sessionId>/session.v4.jsonl.zstd
  */
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { attentionOf } from '../lib/attention.mjs'
 
+const run = promisify(execFile)
 const ROOT = process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh')
 const SESSIONS = path.join(ROOT, 'sessions')
-const API = (process.env.DSH_HUB_URL ?? 'http://127.0.0.1:52749') + '/api/workbench'
+const ENV_BASE = (process.env.DSH_HUB_URL ?? '').trim().replace(/\/+$/u, '')
+const SELF_PORT = Number(process.env.LOCAL_HUB_PORT ?? 7801)
+const BASE_CACHE_MS = 60_000
 const RECENT_MS = 5 * 60 * 1000
 
-/** Fetch JSON with a hard timeout. */
-async function getJson(url) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(2500), headers: { accept: 'application/json' } })
+let cachedBase = ENV_BASE === '' ? null : ENV_BASE
+let cachedAt = cachedBase === null ? 0 : Date.now()
+
+/** Probe one base URL for the workbench snapshot endpoint. */
+async function probeBase(base) {
+  try {
+    const response = await fetch(`${base}/api/workbench/snapshot`, {
+      signal: AbortSignal.timeout(700),
+      headers: { accept: 'application/json' },
+    })
+    if (!response.ok) return false
+    const data = await response.json()
+    return Array.isArray(data?.roots)
+  } catch {
+    return false
+  }
+}
+
+/** Every localhost TCP port currently listening. */
+async function listeningPorts() {
+  const ports = new Set()
+  try {
+    const { stdout } = await run('netstat', ['-ano'], { timeout: 4000, windowsHide: true })
+    for (const match of stdout.matchAll(/(?:127\.0\.0\.1|0\.0\.0\.0|\[::1\]|\[::\]):(\d+)\s+\S+\s+LISTENING/giu)) {
+      ports.add(Number(match[1]))
+    }
+  } catch {
+    try {
+      const { stdout } = await run('ss', ['-ltn'], { timeout: 4000 })
+      for (const match of stdout.matchAll(/:(\d+)\s/gu)) ports.add(Number(match[1]))
+    } catch {
+      /* no port list available; discovery degrades to the cache only */
+    }
+  }
+  ports.delete(SELF_PORT)
+  return [...ports].sort((left, right) => left - right)
+}
+
+/** Resolve the DSH workbench base URL, rediscovering after a port change. */
+async function resolveBase() {
+  if (cachedBase !== null && Date.now() - cachedAt < BASE_CACHE_MS) {
+    if (await probeBase(cachedBase)) return cachedBase
+  }
+  if (ENV_BASE !== '' && await probeBase(ENV_BASE)) {
+    cachedBase = ENV_BASE
+    cachedAt = Date.now()
+    return cachedBase
+  }
+  const ports = await listeningPorts()
+  for (let index = 0; index < ports.length; index += 8) {
+    const batch = ports.slice(index, index + 8)
+    const results = await Promise.all(batch.map(async (port) => ({ port, ok: await probeBase(`http://127.0.0.1:${port}`) })))
+    const hit = results.find((result) => result.ok)
+    if (hit !== undefined) {
+      cachedBase = `http://127.0.0.1:${hit.port}`
+      cachedAt = Date.now()
+      return cachedBase
+    }
+  }
+  cachedBase = null
+  return null
+}
+
+/** GET one workbench endpoint, throwing when DSH is not reachable. */
+async function apiGet(route) {
+  const base = await resolveBase()
+  if (base === null) throw new Error('DSH 工作台接口不可达')
+  const response = await fetch(`${base}${route}`, {
+    signal: AbortSignal.timeout(2500),
+    headers: { accept: 'application/json' },
+  })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return await response.json()
 }
@@ -178,9 +252,11 @@ export const dshAdapter = {
   /** Is the DSH workbench API up, and are session logs present. */
   async probe() {
     let api = false
+    let base = null
     try {
-      const snapshot = await getJson(`${API}/snapshot`)
+      const snapshot = await apiGet('/api/workbench/snapshot')
       api = Array.isArray(snapshot?.roots)
+      if (api) base = cachedBase
     } catch {
       api = false
     }
@@ -193,7 +269,7 @@ export const dshAdapter = {
     return {
       available: api || logs,
       root: ROOT,
-      detail: { api, apiUrl: api ? `${API}/snapshot` : null, sessionsDir: logs ? SESSIONS : null },
+      detail: { api, apiUrl: api && base !== null ? `${base}/api/workbench/snapshot` : null, sessionsDir: logs ? SESSIONS : null },
     }
   },
 
@@ -202,7 +278,7 @@ export const dshAdapter = {
     const now = Date.now()
     const disk = await diskSessions()
     try {
-      const snapshot = await getJson(`${API}/snapshot`)
+      const snapshot = await apiGet('/api/workbench/snapshot')
       const at = typeof snapshot?.at === 'number' ? snapshot.at : now
       return (snapshot.roots ?? []).map((root) => fromRoot(root, disk, at, now))
     } catch {
@@ -229,7 +305,7 @@ export const dshAdapter = {
   async readSession(id) {
     let snapshot
     try {
-      snapshot = await getJson(`${API}/snapshot`)
+      snapshot = await apiGet('/api/workbench/snapshot')
     } catch {
       snapshot = null
     }
@@ -268,7 +344,7 @@ export const dshAdapter = {
       })
     }
     try {
-      const detail = await getJson(`${API}/detail?id=${encodeURIComponent(id)}`)
+      const detail = await apiGet(`/api/workbench/detail?id=${encodeURIComponent(id)}`)
       if (typeof detail?.text === 'string' && detail.text !== '') {
         events.push({ at: null, kind: 'message', text: clip(detail.text, 600) })
       }
