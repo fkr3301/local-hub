@@ -2,7 +2,13 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#0f1216" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="/icon.svg" />
 <title>本地集线器 · Local Hub</title>
 <style>
   :root {
@@ -83,7 +89,19 @@
   .empty { color: var(--faint); padding: 24px; text-align: center; }
   .err { margin: 8px 14px 0; padding: 8px 10px; border: 1px solid var(--err); border-radius: 8px; color: var(--err); font-size: 12px; white-space: pre-wrap; background: var(--panel); }
   .err a, .err button { color: var(--err); }
-  @media (max-width: 980px) { main { grid-template-columns: minmax(0, 1fr); } #detail { display: none; } }
+  @media (max-width: 980px) {
+    main { grid-template-columns: minmax(0, 1fr); }
+    #detail {
+      position: fixed; inset: 0; z-index: 30; width: auto; display: block;
+      border-left: 0; transform: translateY(100%); transition: transform .18s ease;
+      padding-top: 8px;
+    }
+    #detail[data-open="true"] { transform: translateY(0); }
+    #detail > .empty { display: none; }
+    .detail-close { display: inline-flex; }
+    #canvas { -webkit-overflow-scrolling: touch; }
+  }
+  .detail-close { display: none; position: sticky; top: 0; float: right; margin: 0 0 8px 8px; z-index: 2; background: var(--panel); }
   .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; place-items: center; z-index: 20; }
   .modal[data-open="true"] { display: grid; }
   .modal-body { width: min(620px, calc(100% - 32px)); max-height: 86vh; overflow: auto; padding: 16px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 24px 64px rgba(0,0,0,.35); }
@@ -465,6 +483,7 @@ async function loadDetail() {
     const head = data.session ?? {}
     const events = (data.events ?? []).slice(-100)
     detailEl.innerHTML = `
+      <button class="plain detail-close" id="detail-close">关闭</button>
       <h2><span class="tag">${esc(platformLabel(selectedPlatform))}</span>${esc(head.title ?? selected)}</h2>
       <div class="kv"><b>状态</b><span>${esc(LABEL[head.status] ?? head.status ?? '')}${head.model ? ` · ${esc(head.model)}` : ''}</span></div>
       ${head.attention ? `<div class="reasons">${head.attention.reasons.map((reason) => `<div data-level="${esc(head.attention.level)}">⚠ ${esc(reason)}</div>`).join('')}</div>` : ''}
@@ -475,8 +494,14 @@ async function loadDetail() {
       <ul class="events">
         ${events.map((e) => `<li data-k="${esc(e.kind)}"><span class="t">${clock(e.at)}</span><span class="k">${esc(e.kind)}</span><span class="x">${esc(e.text)}</span></li>`).join('')}
       </ul>`
+    detailEl.dataset.open = 'true'
+    const closeButton = document.getElementById('detail-close')
+    if (closeButton) closeButton.addEventListener('click', () => { detailEl.dataset.open = 'false' })
   } catch (error) {
-    detailEl.innerHTML = `<div class="err">读取失败：${esc(error)}</div>`
+    detailEl.innerHTML = `<button class="plain detail-close" id="detail-close">关闭</button><div class="err">读取失败：${esc(error)}</div>`
+    detailEl.dataset.open = 'true'
+    const closeButton = document.getElementById('detail-close')
+    if (closeButton) closeButton.addEventListener('click', () => { detailEl.dataset.open = 'false' })
   }
 }
 

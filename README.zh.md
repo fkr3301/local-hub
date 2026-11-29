@@ -29,10 +29,34 @@ node server.mjs        # 打开 http://127.0.0.1:7801
 
 | 环境变量 | 默认 | 含义 |
 |---|---|---|
-| `LOCAL_HUB_PORT` | `7801` | 端口（只绑 `127.0.0.1`） |
+| `LOCAL_HUB_PORT` | `7801` | 端口 |
+| `LOCAL_HUB_HOST` | `127.0.0.1` | 监听地址；改成非本机地址**必须**配 `LOCAL_HUB_TOKEN` |
+| `LOCAL_HUB_TOKEN` | （空） | 访问口令；带 `?token=` 打开一次就会存成 cookie |
 | `CODEX_HOME` / `QODER_HOME` / `WORKBUDDY_HOME` / `DSH_HOME` | `~/.codex` … | 数据根目录 |
 | `DSH_HUB_URL` | `http://127.0.0.1:52749` | DSH Agent 工作台接口 |
 | `LOCAL_HUB_SOURCES` | `./sources.json` | 自定义来源清单 |
+
+## 手机上看
+
+同一个 Wi-Fi 即可，不经过云端：
+
+```powershell
+$env:LOCAL_HUB_HOST='0.0.0.0'
+$env:LOCAL_HUB_TOKEN='设一个够长的口令'
+node server.mjs
+```
+
+启动日志会打印手机该访问的地址，形如 `http://192.168.1.23:7801/?token=<口令>`。手机打开这一次之后会存 cookie，之后直接输地址、点主屏幕图标都能进。
+
+页面带 `manifest.webmanifest` 和图标，**添加到主屏幕**后是全屏应用的样子，不是浏览器工具栏。
+
+手机连不上时，用管理员 PowerShell 放行端口：
+
+```powershell
+New-NetFirewallRule -DisplayName "local-hub 7801" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 7801
+```
+
+在不可信网络里（咖啡厅、公司访客 Wi-Fi）别开端口，改用私有隧道：Tailscale，或 `cloudflared tunnel --url http://127.0.0.1:7801`。
 
 ## 它读什么
 

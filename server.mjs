@@ -8,6 +8,7 @@ import http from 'node:http'
 import { readFile, stat as statFile, readdir, mkdir, writeFile, unlink } from 'node:fs/promises'
 import { watch } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { networkInterfaces } from 'node:os'
 import path from 'node:path'
 import os from 'node:os'
 import { codexAdapter } from './adapters/codex.mjs'
@@ -18,8 +19,20 @@ import { customAdapter, readSources, writeSources, ID_PATTERN, SOURCES_FILE } fr
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.LOCAL_HUB_PORT ?? 7801)
-const HOST = '127.0.0.1'
+const HOST = (process.env.LOCAL_HUB_HOST ?? '127.0.0.1').trim() || '127.0.0.1'
+const TOKEN = (process.env.LOCAL_HUB_TOKEN ?? '').trim()
+const LOOPBACK = HOST === '127.0.0.1' || HOST === '::1' || HOST === 'localhost'
 const STARTED_AT = Date.now()
+
+// Talking to the network without a shared secret is not offered: refuse to boot.
+if (!LOOPBACK && TOKEN === '') {
+  console.error(
+    'local-hub: 监听非本机地址必须设置访问口令，例如：\n' +
+    '  $env:LOCAL_HUB_HOST="0.0.0.0"; $env:LOCAL_HUB_TOKEN="改成你自己的口令"; node server.mjs\n' +
+    '用手机第一次访问 http://<电脑IP>:7801/?token=<口令> 即可记住。',
+  )
+  process.exit(1)
+}
 
 /** Registered adapters. Add one import and one entry to cover another platform. */
 const adapters = [dshAdapter, codexAdapter, qoderAdapter, workbuddyAdapter, customAdapter]
@@ -122,13 +135,36 @@ function sendJson(response, status, value) {
   response.end(text)
 }
 
-/** Send one HTML response. */
-function sendHtml(response, status, html) {
-  response.writeHead(status, {
-    'content-type': 'text/html; charset=utf-8',
-    'cache-control': 'no-store',
-    'content-length': Buffer.byteLength(html),
-  })
+/** Send one static asset from `public/`. */
+async function sendAsset(response, name, type) {
+  try {
+    const body = await readAsset(name)
+    response.writeHead(200, {
+      'content-type': type,
+      'cache-control': 'no-store',
+      'content-length': Buffer.byteLength(body),
+    })
+    response.end(body)
+  } catch {
+    sendJson(response, 404, { error: `${name} not found` })
+  }
+}
+
+/** Ask for the shared secret; a correct `?token=` sets a cookie. */
+function sendLogin(response) {
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>需要口令 · local-hub</title>
+<style>
+body{margin:0;height:100vh;display:grid;place-items:center;background:#0f1216;color:#e6e9ee;font:14px/1.6 "Segoe UI",system-ui,sans-serif}
+form{display:flex;flex-direction:column;gap:10px;width:min(320px,86vw);padding:20px;border:1px solid #262c35;border-radius:12px;background:#171b21}
+h1{margin:0;font-size:15px}p{margin:0;color:#97a1ad;font-size:12px}
+input{height:36px;padding:0 10px;border:1px solid #262c35;border-radius:8px;background:#0f1216;color:#e6e9ee;font:inherit}
+button{height:36px;border:0;border-radius:8px;background:#4f8cff;color:#fff;font:inherit;cursor:pointer}
+</style></head><body><form method="get" action="/">
+<h1>本地集线器</h1><p>请输入启动时设置的口令（LOCAL_HUB_TOKEN）。</p>
+<input name="token" type="password" autofocus autocomplete="current-password" placeholder="口令" />
+<button type="submit">进入</button></form></body></html>`
+  response.writeHead(401, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
   response.end(html)
 }
 
@@ -291,8 +327,33 @@ async function handle(request, response) {
   const route = url.pathname
   const method = (request.method ?? 'GET').toUpperCase()
 
+  // A shared secret is required whenever the listener is reachable from the network.
+  if (TOKEN !== '') {
+    const cookie = request.headers.cookie ?? ''
+    const match = /(?:^|;\s*)hub_token=([^;]*)/u.exec(cookie)
+    const provided = url.searchParams.get('token') ?? ''
+    const bearer = (request.headers.authorization ?? '').replace(/^Bearer\s+/iu, '')
+    const fromCookie = match === null ? '' : decodeURIComponent(match[1])
+    if (provided === TOKEN || fromCookie === TOKEN || bearer === TOKEN) {
+      if (provided === TOKEN) {
+        response.setHeader('set-cookie', `hub_token=${encodeURIComponent(TOKEN)}; Path=/; SameSite=Lax; Max-Age=2592000`)
+      }
+    } else {
+      sendLogin(response)
+      return
+    }
+  }
+
   if (route === '/' || route === '/index.html') {
-    sendHtml(response, 200, await readAsset('index.html'))
+    await sendAsset(response, 'index.html', 'text/html; charset=utf-8')
+    return
+  }
+  if (route === '/manifest.webmanifest') {
+    await sendAsset(response, 'manifest.webmanifest', 'application/manifest+json; charset=utf-8')
+    return
+  }
+  if (route === '/icon.svg') {
+    await sendAsset(response, 'icon.svg', 'image/svg+xml')
     return
   }
   if (route === '/api/health') {
@@ -484,6 +545,15 @@ async function handle(request, response) {
 
 server.listen(PORT, HOST, () => {
   console.log(`local-hub listening on http://${HOST}:${PORT}`)
+  if (!LOOPBACK) {
+    const nets = networkInterfaces()
+    for (const [name, addresses] of Object.entries(nets)) {
+      for (const address of addresses ?? []) {
+        if (address.family !== 'IPv4' || address.internal) continue
+        console.log(`  手机访问：http://${address.address}:${PORT}/?token=<口令>   （${name}）`)
+      }
+    }
+  }
   startWatchers()
   // A slow tick keeps DSH liveness fresh even when nothing on disk changes.
   setInterval(() => { void refreshAndPush() }, 4000).unref?.()

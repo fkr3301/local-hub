@@ -31,10 +31,36 @@ Useful environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LOCAL_HUB_PORT` | `7801` | listen port (bound to `127.0.0.1` only) |
+| `LOCAL_HUB_PORT` | `7801` | listen port |
+| `LOCAL_HUB_HOST` | `127.0.0.1` | bind address; anything else **requires** `LOCAL_HUB_TOKEN` |
+| `LOCAL_HUB_TOKEN` | _(empty)_ | shared secret; `?token=` once sets a cookie |
 | `CODEX_HOME` / `QODER_HOME` / `WORKBUDDY_HOME` / `DSH_HOME` | `~/.codex` … | data roots |
 | `DSH_HUB_URL` | `http://127.0.0.1:52749` | DSH Agent Workbench API |
 | `LOCAL_HUB_SOURCES` | `./sources.json` | custom source list |
+
+## Use it from your phone
+
+Same Wi-Fi, no cloud involved:
+
+```powershell
+$env:LOCAL_HUB_HOST='0.0.0.0'
+$env:LOCAL_HUB_TOKEN='pick-a-long-secret'
+node server.mjs
+```
+
+The server refuses to listen on a non-loopback address without a token. The startup log then prints
+the exact phone URL, e.g. `http://192.168.1.23:7801/?token=<secret>`. Open that once on the phone —
+the page stores a cookie, so later visits and the home-screen icon need nothing else. `manifest.webmanifest`
+plus an icon are included: **Add to Home Screen** gives an app-like window.
+
+If the phone cannot connect, allow the port (elevated PowerShell):
+
+```powershell
+New-NetFirewallRule -DisplayName "local-hub 7801" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 7801
+```
+
+On a network you do not trust, skip the open port and use a private tunnel (Tailscale, or
+`cloudflared tunnel --url http://127.0.0.1:7801`) instead.
 
 ## What it reads
 

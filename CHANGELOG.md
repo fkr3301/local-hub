@@ -2,6 +2,23 @@
 
 All notable changes to `local-hub`. Dates are local (Asia/Shanghai).
 
+## v1.1.0 — 2026-11-29
+
+Phone / LAN access.
+
+- `LOCAL_HUB_HOST` + `LOCAL_HUB_TOKEN`: the hub can bind to a LAN address, but refuses to start
+  on a non-loopback address without a token; `?token=` sets a cookie, `Authorization: Bearer` and
+  the cookie are both accepted, SSE keeps working through the cookie.
+- Startup prints the exact phone URL for every IPv4 interface.
+- Web app manifest + icon: “Add to Home Screen” runs it standalone.
+- Mobile layout: the detail panel becomes a full-screen sheet with a close button instead of
+  disappearing under 980 px.
+
+## v1.0.1 — 2026-11-29
+
+- Fix: `/api/platforms` called `probe()` on the custom-source adapter, returning 500 (CI smoke
+  test caught it on a machine without any platform data).
+
 ## v1.0.0 — 2026-11-29
 
 First shareable release.
