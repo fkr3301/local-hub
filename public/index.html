@@ -265,6 +265,37 @@ const PLATFORM = { dsh: 'DSH', codex: 'Codex', qoder: 'Qoder', workbuddy: 'WorkB
 const LEVEL_TEXT = { failed: '中断/失败', blocked: '阻塞', stale: '停滞', unfinished: '未完成' }
 // 从文件直接打开时（file://），相对路径没有服务，指向本机集线器。
 const API = location.protocol === 'file:' ? 'http://127.0.0.1:7801' : ''
+
+/** Shared secret: taken from ?token= once, then remembered for later visits. */
+const TOKEN = (() => {
+  try {
+    const fromUrl = new URLSearchParams(location.search).get('token')
+    if (fromUrl !== null && fromUrl !== '') {
+      localStorage.setItem('hubToken', fromUrl)
+      return fromUrl
+    }
+    return localStorage.getItem('hubToken') ?? ''
+  } catch {
+    return ''
+  }
+})()
+
+/** Append the token to every call: some in-app browsers drop cookies entirely. */
+function apiUrl(target) {
+  if (TOKEN === '') return `${API}${target}`
+  return `${API}${target}${target.includes('?') ? '&' : '?'}token=${encodeURIComponent(TOKEN)}`
+}
+
+/** fetch + JSON, with a readable error when the server answers with the login page. */
+async function apiJson(target, options) {
+  const response = await fetch(apiUrl(target), { cache: 'no-store', ...options })
+  const type = response.headers.get('content-type') ?? ''
+  if (response.status === 401) throw new Error('登录已失效：请用带 ?token= 的地址重新打开')
+  if (!response.ok || !type.includes('json')) {
+    throw new Error(`服务返回 ${response.status}（${type || '未知类型'}），可能不是接口响应`)
+  }
+  return await response.json()
+}
 const ORDER = ['dsh', 'codex', 'qoder', 'workbuddy']
 const BUILTIN = ORDER
 const LABEL = { running: '运行中', completed: '已完成', failed: '失败', recent: '刚活动', ended: '已结束' }
@@ -665,9 +696,7 @@ function applyData(data) {
 
 async function loadList() {
   try {
-    const response = await fetch(`${API}/api/sessions`, { cache: 'no-store' })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    applyData(await response.json())
+    applyData(await apiJson('/api/sessions'))
   } catch (error) {
     lastError = error && error.message ? error.message : String(error)
     showBanner(lastError)
@@ -682,7 +711,7 @@ function connectStream() {
     liveEl.style.color = 'var(--warn)'
     return
   }
-  const source = new EventSource(`${API}/api/stream`)
+  const source = new EventSource(apiUrl('/api/stream'))
   source.addEventListener('open', () => {
     live = true
     liveEl.textContent = '● 实时'
@@ -709,8 +738,7 @@ async function loadDetail() {
   if (selected === null) return
   detailEl.innerHTML = '<div class="empty">读取…</div>'
   try {
-    const response = await fetch(`${API}/api/session?platform=${encodeURIComponent(selectedPlatform)}&id=${encodeURIComponent(selected)}`, { cache: 'no-store' })
-    const data = await response.json()
+    const data = await apiJson(`/api/session?platform=${encodeURIComponent(selectedPlatform)}&id=${encodeURIComponent(selected)}`)
     const head = data.session ?? {}
     const events = (data.events ?? []).slice(-100)
     detailEl.innerHTML = `
@@ -772,16 +800,15 @@ function closeModal() {
 async function loadSourcesPanel() {
   srcMsg.textContent = ''
   try {
-    const [sourcesRes, detectRes, configRes, backupRes] = await Promise.all([
-      fetch(`${API}/api/sources`, { cache: 'no-store' }),
-      fetch(`${API}/api/detect`, { cache: 'no-store' }),
-      fetch(`${API}/api/config`, { cache: 'no-store' }),
-      fetch(`${API}/api/backup`, { cache: 'no-store' }),
+    const [sourcesData, detectData, configData, backups] = await Promise.all([
+      apiJson('/api/sources'),
+      apiJson('/api/detect'),
+      apiJson('/api/config'),
+      apiJson('/api/backup'),
     ])
-    const { sources } = await sourcesRes.json()
-    const { candidates } = await detectRes.json()
-    const { config } = await configRes.json()
-    const backups = await backupRes.json()
+    const sources = sourcesData.sources
+    const candidates = detectData.candidates
+    const config = configData.config
     srcBackup.value = config?.backupDir ?? ''
     const channel = config?.notify ?? {}
     notifyType.value = channel.type ?? 'none'
@@ -807,7 +834,7 @@ async function loadSourcesPanel() {
         </div>`).join('')
     for (const button of srcList.querySelectorAll('[data-del]')) {
       button.addEventListener('click', async () => {
-        await fetch(`${API}/api/sources?id=${encodeURIComponent(button.dataset.del)}`, { method: 'DELETE' })
+        await fetch(apiUrl(`/api/sources?id=${encodeURIComponent(button.dataset.del)}`), { method: 'DELETE' })
         await loadSourcesPanel()
         await loadList()
       })
@@ -840,13 +867,11 @@ async function saveSource() {
     ...(type === 'hub' ? { url: srcTarget.value.trim() } : { path: srcTarget.value.trim() }),
   }
   try {
-    const response = await fetch(`${API}/api/sources`, {
+    const data = await apiJson('/api/sources', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     })
-    const data = await response.json()
-    if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`)
     srcMsg.textContent = `已接入：${body.id}`
     srcLabel.value = ''
     srcId.value = ''
@@ -863,12 +888,11 @@ document.getElementById('src-close').addEventListener('click', closeModal)
 document.getElementById('src-save').addEventListener('click', () => { void saveSource() })
 document.getElementById('src-save-backup').addEventListener('click', async () => {
   try {
-    const response = await fetch(`${API}/api/config`, {
+    await apiJson('/api/config', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ backupDir: srcBackup.value }),
     })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
     await loadSourcesPanel()
   } catch (error) {
     srcMsg.textContent = `保存备份目录失败：${error && error.message ? error.message : error}`
@@ -876,8 +900,7 @@ document.getElementById('src-save-backup').addEventListener('click', async () =>
 })
 document.getElementById('src-run-backup').addEventListener('click', async () => {
   try {
-    const response = await fetch(`${API}/api/backup`, { method: 'POST' })
-    const result = await response.json()
+    const result = await apiJson('/api/backup', { method: 'POST' })
     srcMsg.textContent = `已备份 ${result.sources} 条来源 → ${result.file}${result.mirrored ? `；云目录 ${result.mirrored}` : ''}`
     await loadSourcesPanel()
   } catch (error) {
@@ -886,7 +909,7 @@ document.getElementById('src-run-backup').addEventListener('click', async () => 
 })
 document.getElementById('notify-save').addEventListener('click', async () => {
   try {
-    const response = await fetch(`${API}/api/config`, {
+    await apiJson('/api/config', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -901,7 +924,6 @@ document.getElementById('notify-save').addEventListener('click', async () => {
         digest: { enabled: digestEnabled.checked, hour: Number(digestHour.value) },
       }),
     })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
     notifyInfo.textContent = `已保存：${notifyType.value}`
     await loadSourcesPanel()
   } catch (error) {
@@ -911,8 +933,7 @@ document.getElementById('notify-save').addEventListener('click', async () => {
 document.getElementById('notify-test').addEventListener('click', async () => {
   notifyInfo.textContent = '正在发送…'
   try {
-    const response = await fetch(`${API}/api/notify/test`, { method: 'POST' })
-    const result = await response.json()
+    const result = await apiJson('/api/notify/test', { method: 'POST' })
     notifyInfo.textContent = result.ok
       ? '已发送，检查手机上的通知'
       : `发送失败：${result.error ?? result.skipped ?? `HTTP ${result.status ?? '?'}`}`
@@ -923,8 +944,7 @@ document.getElementById('notify-test').addEventListener('click', async () => {
 document.getElementById('digest-test').addEventListener('click', async () => {
   notifyInfo.textContent = '正在发送汇总…'
   try {
-    const response = await fetch(`${API}/api/digest/test`, { method: 'POST' })
-    const result = await response.json()
+    const result = await apiJson('/api/digest/test', { method: 'POST' })
     notifyInfo.textContent = result.ok
       ? `汇总已发送（${result.sessions ?? 0} 个会话）`
       : `发送失败：${result.error ?? result.skipped ?? `HTTP ${result.status ?? '?'}`}`
