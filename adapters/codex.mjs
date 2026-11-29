@@ -198,9 +198,9 @@ function describeItem(at, payload) {
       const role = typeof payload.role === 'string' ? payload.role : 'assistant'
       const text = contentText(payload.content)
       if (role === 'developer' || role === 'system') {
-        return { at, kind: 'instructions', text: clip(`[${role}] ${text}`, 180) }
+        return { at, kind: 'instructions', role, text: clip(`[${role}] ${text}`, 180) }
       }
-      return { at, kind: 'message', text: clip(`${role === 'user' ? '你' : '助手'}：${text}`) }
+      return { at, kind: 'message', role, text: clip(`${role === 'user' ? '你' : '助手'}：${text}`) }
     }
     case 'reasoning':
       return { at, kind: 'reasoning', text: clip(contentText(payload.summary ?? payload.content) || '思考') }
@@ -345,6 +345,7 @@ function flowOf(parsed) {
     detail: event.text ?? '',
     status: event.kind === 'abort' ? 'failed' : event.kind === 'turn-end' ? 'completed' : event.kind === 'turn-start' ? 'running' : 'idle',
     at: event.at ?? null,
+    mine: event.role === 'user',
   }))
 }
 

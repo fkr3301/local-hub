@@ -119,6 +119,17 @@
   .m-chip[data-s="running"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
   .m-chip[data-s="completed"] { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
   .m-chip[data-s="failed"] { color: var(--err); border-color: color-mix(in srgb, var(--err) 45%, var(--line)); }
+  .m-chip[data-mine="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .node[data-mine="true"] { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--bg)); }
+  .events li[data-mine="true"] { border-left: 2px solid var(--accent); }
+  .alert-line { color: var(--err); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .alert-line { margin-top: 2px; font-size: 11px; }
+  #issues { display: none; gap: 6px; flex-wrap: wrap; align-items: center; padding: 7px 12px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--err) 7%, var(--panel)); }
+  #issues[data-show="true"] { display: flex; }
+  #issues .label { color: var(--err); font-size: 12px; font-weight: 600; margin-right: 2px; }
+  #issues .issue { padding: 3px 9px; border: 1px solid color-mix(in srgb, var(--err) 40%, var(--line)); border-radius: 999px; font-size: 11.5px; color: var(--text); cursor: pointer; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #issues .issue[data-level="blocked"], #issues .issue[data-level="stale"], #issues .issue[data-level="unfinished"] { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+  #issues .issue:hover { border-color: var(--err); }
   @media (max-width: 720px) {
     header { gap: 6px; padding: 8px 10px; }
     h1 { font-size: 13.5px; }
@@ -179,7 +190,7 @@
   <span class="stat" id="stamp"></span>
 </header>
 <main>
-  <section id="canvas"><div id="banner" class="err" style="display:none"></div><div class="plane" id="plane"></div></section>
+  <section id="canvas"><div id="issues" data-show="false"></div><div id="banner" class="err" style="display:none"></div><div class="plane" id="plane"></div></section>
   <aside id="detail"><div class="empty">点一张会话卡片看执行过程</div></aside>
 </main>
 <div id="toast" data-show="false"></div>
@@ -258,6 +269,7 @@ const countsEl = document.getElementById('counts')
 const stampEl = document.getElementById('stamp')
 const liveEl = document.getElementById('live')
 const qEl = document.getElementById('q')
+const issuesEl = document.getElementById('issues')
 const filterEl = document.getElementById('filter')
 const densityEl = document.getElementById('density')
 
@@ -559,10 +571,31 @@ function attachLongPress(element, platform, id) {
   }, true)
 }
 
+/** Strip listing where things broke, so a glance is enough on a phone. */
+function renderIssues() {
+  const items = sessions.filter((session) => session.attention).slice(0, 6)
+  if (items.length === 0) {
+    issuesEl.dataset.show = 'false'
+    issuesEl.innerHTML = ''
+    return
+  }
+  issuesEl.dataset.show = 'true'
+  issuesEl.innerHTML = `<span class="label">⚠ ${items.length} 处需要你</span>${items.map((session) => `
+    <span class="issue" data-platform="${esc(session.platform)}" data-id="${esc(session.id)}"
+          data-level="${esc(session.attention.level)}"
+          title="${esc((session.attention.reasons ?? []).join('；'))}">
+      ${esc(platformLabel(session.platform))} · ${esc(session.title)}
+    </span>`).join('')}`
+  for (const chip of issuesEl.querySelectorAll('.issue')) {
+    chip.addEventListener('click', () => select(chip.dataset.platform, chip.dataset.id))
+  }
+}
+
 function render() {
   const running = sessions.filter((s) => s.status === 'running').length
   countsEl.textContent = `${sessions.length} 个会话 · 运行中 ${running}`
   stampEl.textContent = lastError ? `刷新失败：${lastError}` : `更新于 ${clock(Date.now())}`
+  renderIssues()
 
   // Phones get a vertical list: the canvas is wider than the screen and cannot fit.
   if (isMobile()) {
@@ -595,12 +628,14 @@ function render() {
           ${s.attention ? `<span class="badge-alert" data-level="${esc(s.attention.level)}">${esc(LEVEL_TEXT[s.attention.level] ?? s.attention.level)}</span>` : ''}
         </div>
         <div class="meta">${esc(counterText(s))}</div>
-        <div class="meta2">${esc(LABEL[s.status] ?? s.status)} · ${rel(s.updatedAt)}${s.cwd ? ` · ${esc(s.cwd.split(/[\\/]/).filter(Boolean).slice(-1)[0] ?? '')}` : ''}</div>
+        <div class="meta2">${s.attention
+          ? `<span class="alert-line">⚠ ${esc(s.attention.reasons[0] ?? s.attention.level)}</span>`
+          : `${esc(LABEL[s.status] ?? s.status)} · ${rel(s.updatedAt)}${s.cwd ? ` · ${esc(s.cwd.split(/[\\/]/).filter(Boolean).slice(-1)[0] ?? '')}` : ''}`}</div>
       </div>`)
   }
   for (const item of model.nodes) {
     parts.push(`
-      <div class="node" data-s="${esc(item.node.status)}" data-id="${esc(item.session.id)}" data-platform="${esc(item.session.platform)}"
+      <div class="node" data-s="${esc(item.node.status)}" data-mine="${item.node.mine === true}" data-id="${esc(item.session.id)}" data-platform="${esc(item.session.platform)}"
            style="left:${item.x}px;top:${item.y}px;width:${NODE_W}px;height:${NODE_H}px" title="${esc(item.node.detail)}">
         <div class="node-label">${esc(item.node.label)} · ${esc(item.node.kind)}</div>
         <div class="node-text">${esc(item.node.detail)}</div>
@@ -644,8 +679,9 @@ function renderMobile() {
             ${s.attention ? `<span class="badge-alert" data-level="${esc(s.attention.level)}">${esc(LEVEL_TEXT[s.attention.level] ?? s.attention.level)}</span>` : ''}
           </div>
           <div class="m-meta">${esc(counterText(s))} · ${esc(LABEL[s.status] ?? s.status)} · ${rel(s.updatedAt)}</div>
+          ${s.attention ? `<div class="alert-line">⚠ ${esc(s.attention.reasons[0] ?? s.attention.level)}</div>` : ''}
           <div class="m-chips">
-            ${(s.flow ?? []).slice(0, 6).map((node) => `<span class="m-chip" data-s="${esc(node.status)}">${esc(node.label)}${node.detail ? ` · ${esc(String(node.detail).slice(0, 36))}` : ''}</span>`).join('')}
+            ${(s.flow ?? []).slice(0, 6).map((node) => `<span class="m-chip" data-s="${esc(node.status)}" data-mine="${node.mine === true}">${esc(node.label)}${node.detail ? ` · ${esc(String(node.detail).slice(0, 36))}` : ''}</span>`).join('')}
           </div>
         </div>`).join('')}
     </section>`).join('')}</div>`
@@ -751,7 +787,7 @@ async function loadDetail() {
       ${data.transcriptPath ? `<div class="kv"><b>来源</b><span style="overflow-wrap:anywhere">${esc(data.transcriptPath)}</span></div>` : ''}
       ${data.note ? `<div class="kv"><b>说明</b><span>${esc(data.note)}</span></div>` : ''}
       <ul class="events">
-        ${events.map((e) => `<li data-k="${esc(e.kind)}"><span class="t">${clock(e.at)}</span><span class="k">${esc(e.kind)}</span><span class="x">${esc(e.text)}</span></li>`).join('')}
+        ${events.map((e) => `<li data-k="${esc(e.kind)}" data-mine="${e.role === 'user'}"><span class="t">${clock(e.at)}</span><span class="k">${e.role === 'user' ? '你说' : esc(e.kind)}</span><span class="x">${esc(e.text)}</span></li>`).join('')}
       </ul>`
     detailEl.dataset.open = 'true'
     const closeButton = document.getElementById('detail-close')

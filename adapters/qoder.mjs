@@ -56,9 +56,9 @@ function describe(record) {
       : null
   switch (record.type) {
     case 'user':
-      return { at, kind: 'message', text: clip(`你：${contentText(record.message)}`) }
+      return { at, kind: 'message', role: 'user', text: clip(`你：${contentText(record.message)}`) }
     case 'assistant':
-      return { at, kind: 'message', text: clip(`Qoder：${contentText(record.message)}`) }
+      return { at, kind: 'message', role: 'assistant', text: clip(`Qoder：${contentText(record.message)}`) }
     case 'attachment':
       return { at, kind: 'attachment', text: clip(record.attachment?.content ?? record.attachment?.name ?? '附件') }
     case 'runtime-config':
@@ -206,6 +206,7 @@ function flowOf(items, parsed) {
         detail: event.text,
         status: 'idle',
         at: event.at ?? null,
+        mine: event.role === 'user',
       })
     }
   }
