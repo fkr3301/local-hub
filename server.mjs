@@ -16,6 +16,8 @@ import { qoderAdapter } from './adapters/qoder.mjs'
 import { workbuddyAdapter } from './adapters/workbuddy.mjs'
 import { dshAdapter } from './adapters/dsh.mjs'
 import { customAdapter, readSources, writeSources, ID_PATTERN, SOURCES_FILE } from './adapters/custom.mjs'
+import { observationRow, observationDetail } from './lib/observation.mjs'
+import { buildObservationTree } from './lib/observation-tree.mjs'
 import { sendNotify, formatAttention, formatCompletion, formatDigest } from './lib/notify.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -54,6 +56,8 @@ const DETECT_CANDIDATES = [
 
 /** Open `/api/stream` responses. */
 const streamClients = new Set()
+const watchers = []
+let refreshTimer = null
 let pendingBuild = null
 let building = false
 let dirty = false
@@ -224,7 +228,8 @@ function startWatchers() {
   for (const adapter of adapters) {
     for (const target of adapter.watchPaths ?? []) {
       try {
-        watch(target, { recursive: true, persistent: false }, () => schedule())
+        const watcher = watch(target, { recursive: true, persistent: false }, () => schedule())
+        watchers.push(watcher)
       } catch (error) {
         console.log(`local-hub: watch skipped ${target} (${error instanceof Error ? error.message : String(error)})`)
       }
@@ -298,7 +303,7 @@ async function listAll(options = {}) {
       if (wanted.length === 0) continue
       try {
         const sessions = await adapter.listSessions()
-        for (const session of sessions) rows.push(session)
+        for (const session of sessions) rows.push(observationRow(session))
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         for (const item of described) item.error = message
@@ -308,18 +313,23 @@ async function listAll(options = {}) {
     }
 
     if (onlyPlatform !== '' && adapter.id !== onlyPlatform) continue
-    const probe = await adapter.probe()
+    const probe = await adapter.probe().catch(error => ({ available: false, error: String(error.message ?? error) }))
     platforms.push({ id: adapter.id, label: adapter.label, ...probe })
     if (!probe.available) continue
     try {
       const sessions = await adapter.listSessions()
-      for (const session of sessions) rows.push(session)
+      for (const session of sessions) rows.push(observationRow(session))
     } catch (error) {
       platforms[platforms.length - 1].error = error instanceof Error ? error.message : String(error)
     }
     platforms[platforms.length - 1].ms = Date.now() - started
   }
   const rank = (session) => session?.attention?.rank ?? 0
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].internal) rows.splice(i, 1)
+  for (const child of rows.filter(row => row.parentId)) {
+    const parent = rows.find(row => row.platform === child.platform && row.id === child.parentId)
+    if (parent) parent.flow = [...(parent.flow ?? []), { kind: 'branch', label: '助手分支', detail: child.agentName ?? child.title, status: child.status, targetId: child.id, targetPlatform: child.platform }]
+  }
   rows.sort((left, right) => rank(right) - rank(left) || (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
   const counts = {}
   for (const row of rows) counts[row.platform] = (counts[row.platform] ?? 0) + 1
@@ -452,7 +462,8 @@ async function handle(request, response) {
         response.setHeader('set-cookie', `hub_token=${encodeURIComponent(TOKEN)}; Path=/; SameSite=Lax; Max-Age=2592000`)
       }
     } else {
-      sendLogin(response)
+      if (route.startsWith('/api/')) sendJson(response, 401, { error: '登录已失效，请重新输入口令' })
+      else sendLogin(response)
       return
     }
   }
@@ -679,6 +690,27 @@ async function handle(request, response) {
     }))
     return
   }
+  if (route === '/api/tree') {
+    const all = await listAll({
+      onlyPlatform: url.searchParams.get('platform') ?? '',
+      skipCustom: url.searchParams.get('nocustom') === '1',
+    })
+    const tree = buildObservationTree(all.sessions)
+    for (const platform of all.platforms) {
+      if (tree.platforms.some(item => item.id === platform.id)) continue
+      tree.platforms.push({
+        id: platform.id,
+        label: platform.label ?? platform.id,
+        sessions: [],
+        counts: { total: 0, running: 0, attention: 0 },
+        attention: null,
+        available: platform.available !== false,
+      })
+    }
+    tree.counts.platforms = tree.platforms.length
+    sendJson(response, 200, tree)
+    return
+  }
   if (route === '/api/session') {
     const platform = url.searchParams.get('platform') ?? ''
     const id = url.searchParams.get('id') ?? ''
@@ -696,7 +728,7 @@ async function handle(request, response) {
       sendJson(response, 404, { error: `session ${id} not found` })
       return
     }
-    sendJson(response, 200, detail)
+    sendJson(response, 200, observationDetail(detail, platform))
     return
   }
   sendJson(response, 404, { error: `unknown route ${route}` })
@@ -716,5 +748,26 @@ server.listen(PORT, HOST, () => {
   startWatchers()
   void scheduleDigest()
   // A slow tick keeps DSH liveness fresh even when nothing on disk changes.
-  setInterval(() => { void refreshAndPush() }, 4000).unref?.()
+  refreshTimer = setInterval(() => { void refreshAndPush() }, 4000)
+  refreshTimer.unref?.()
+})
+
+let shuttingDown = false
+function shutdown() {
+  if (shuttingDown) return
+  shuttingDown = true
+  if (refreshTimer !== null) clearInterval(refreshTimer)
+  if (pendingBuild !== null) clearTimeout(pendingBuild)
+  if (digestTimer.handle !== null) clearTimeout(digestTimer.handle)
+  for (const client of streamClients) client.end()
+  for (const watcher of watchers) watcher.close()
+  server.closeIdleConnections?.()
+  server.close(() => process.exit(0))
+  setTimeout(() => process.exit(0), 2000).unref?.()
+}
+
+process.once('SIGINT', shutdown)
+process.once('SIGTERM', shutdown)
+process.on('message', message => {
+  if (message === 'shutdown') shutdown()
 })

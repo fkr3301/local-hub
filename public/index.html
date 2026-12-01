@@ -9,7 +9,7 @@
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="icon" href="/icon.svg" type="image/svg+xml" />
 <link rel="apple-touch-icon" href="/icon.svg" />
-<title>本地集线器 · Local Hub</title>
+<title>工作观察台 · Local Hub</title>
 <style>
   :root {
     --bg: #0f1216; --panel: #171b21; --line: #262c35; --text: #e6e9ee; --dim: #97a1ad; --faint: #6b7480;
@@ -163,22 +163,79 @@
   .detect span { padding: 3px 8px; border: 1px dashed var(--line); border-radius: 999px; font-size: 11.5px; color: var(--dim); cursor: pointer; }
   .detect span:hover { border-color: var(--accent); color: var(--text); }
   .msg { font-size: 12px; margin-top: 8px; color: var(--warn); white-space: pre-wrap; }
+  body { font-size:16px; }
+  header { padding:16px 20px; gap:12px; }
+  h1 { font-size:22px; }
+  .stat,.chip-btn,input[type="search"],select,button.plain,.kv,.capability,.source-info,.hint { font-size:14px; }
+  .chip-btn,input[type="search"],select,button.plain { min-height:38px; height:auto; padding:7px 11px; }
+  button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible { outline:3px solid var(--accent); outline-offset:3px; }
+  main { height:calc(100% - 102px); grid-template-columns:minmax(0,1fr) minmax(390px,42%); }
+  #detail { padding:22px; }
+  #detail h2 { font-size:22px; margin:5px 0 14px; }
+  .detail-platform,.capability { color:var(--dim); }
+  .capability { margin:10px 0 16px; line-height:1.6; }
+  .detail-actions { display:flex; flex-wrap:wrap; gap:8px; }
+  .action-primary { border-radius:8px; background:var(--accent); color:#fff; padding:8px 12px; text-decoration:none; font-size:14px; display:inline-flex; align-items:center; }
+  .human-block { background:var(--bg); border:1px solid var(--line); padding:15px; border-radius:12px; margin:12px 0; }
+  .human-block b { font-size:14px; }
+  .human-block p { margin:6px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .human-block.mine { border-left:3px solid var(--accent); background:color-mix(in srgb,var(--accent) 7%,var(--bg)); }
+  .human-block.mine b { color:var(--accent); }
+  .human-block.concern { border-left:3px solid var(--warn); }
+  .human-block.concern[data-level="failed"] { border-left-color:var(--err); }
+  .source-info { margin:14px 0; color:var(--dim); overflow-wrap:anywhere; }
+  summary { cursor:pointer; }
+  .timeline-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:22px; }
+  .timeline-head h3 { margin:0; font-size:17px; }
+  .events { gap:12px; }
+  .events li { display:block; padding:14px; font-size:16px; border:1px solid transparent; }
+  .events li[data-focus="true"] { border-color:var(--accent); box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 18%,transparent); }
+  .event-meta { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px; font-size:14px; }
+  .event-meta .k { color:var(--text); }
+  .event-link { margin-left:auto; }
+  .events .x { white-space:pre-wrap; }
+  .events li[data-mine="true"] { background:color-mix(in srgb,var(--accent) 8%,var(--bg)); border-left:3px solid var(--accent); }
+  .overview-list { padding:20px; display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr)); }
+  .overview-card { border:1px solid var(--line); border-radius:14px; background:var(--panel); padding:18px; min-width:0; }
+  .overview-card[data-selected="true"] { border-color:var(--accent); }
+  .overview-card h3 { margin:8px 0 12px; font-size:18px; overflow-wrap:anywhere; }
+  .overview-card p { margin:8px 0; overflow-wrap:anywhere; }
+  .overview-card .overview-user { color:var(--accent); }
+  .overview-card .excerpt { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  .overview-meta { font-size:14px; color:var(--dim); display:flex; flex-wrap:wrap; gap:10px; }
+  .overview-reason { border-left:3px solid var(--warn); padding-left:10px; }
+  .overview-reason[data-level="failed"] { border-color:var(--err); }
+  .overview-card .plain { margin-top:8px; }
+  .source-health { padding:12px 20px 0; font-size:14px; color:var(--dim); display:flex; flex-wrap:wrap; gap:14px; }
+  .source-health .offline { color:var(--warn); }
+  #issues .label,#issues .issue,.badge-alert,.alert-line { font-size:14px; }
+  .name { font-size:16px; } .meta,.meta2,.node-label,.node-text,.group { font-size:14px; }
+  .node-text { -webkit-line-clamp:3; } .card .alert-line { font-size:14px; }
+  .dot.interrupted { background:var(--warn); }
+  .badge-alert:not([data-level="failed"]) { color:var(--warn); }
+  .detail-close { float:none; margin-bottom:12px; }
+  .m-title { white-space:normal; font-size:16px; } .m-meta,.m-chip,.m-head { font-size:14px; }
+  @media(max-width:980px) { main { grid-template-columns:minmax(0,1fr); } .detail-close { display:inline-flex; } }
+  @media(max-width:720px) { header { padding:14px; } h1 { font-size:20px; } #counts,#live { display:inline; } .overview-list { padding:14px; } #detail { padding:16px; } .chip-btn { min-height:40px; font-size:14px; } .plain,.action-primary { min-height:44px!important; } .row2 { grid-template-columns:1fr; } }
+  @media(prefers-reduced-motion:reduce) { * { animation:none!important; transition:none!important; } }
+
 </style>
 </head>
 <body>
 <header>
-  <h1>本地集线器</h1>
+  <h1>工作观察台</h1>
   <div class="chips" id="chips"></div>
   <span class="stat" id="counts"></span>
   <span class="spacer"></span>
-  <input id="q" type="search" placeholder="搜索标题 / 目录" />
-  <select id="filter">
+  <select id="view" aria-label="查看方式"><option value="attention">需要关注</option><option value="overview">全部会话</option><option value="flow">流程与分支</option></select>
+  <input aria-label="搜索会话" id="q" type="search" placeholder="搜索标题 / 目录" />
+  <select id="filter" aria-label="状态筛选">
     <option value="all">全部状态</option>
     <option value="running">运行中</option>
     <option value="completed">已完成</option>
-    <option value="failed">失败</option>
+    <option value="failed">明确失败</option><option value="interrupted">执行中断</option>
     <option value="recent">刚活动</option>
-    <option value="ended">已结束</option>
+    <option value="ended">历史 / 当前状态未知</option>
   </select>
   <select id="density">
     <option value="compact">每平台 8 条</option>
@@ -190,8 +247,8 @@
   <span class="stat" id="stamp"></span>
 </header>
 <main>
-  <section id="canvas"><div id="issues" data-show="false"></div><div id="banner" class="err" style="display:none"></div><div class="plane" id="plane"></div></section>
-  <aside id="detail"><div class="empty">点一张会话卡片看执行过程</div></aside>
+  <section id="canvas"><div id="issues" data-show="false"></div><div id="banner" class="err" style="display:none"></div><div id="source-health" class="source-health" aria-live="polite"></div><div class="plane" id="plane"></div></section>
+  <aside id="detail"><div class="empty">选择会话，查看你的要求、AI 回复和问题依据</div></aside>
 </main>
 <div id="toast" data-show="false"></div>
 <div class="modal" id="modal" data-open="false">
@@ -274,7 +331,10 @@ const filterEl = document.getElementById('filter')
 const densityEl = document.getElementById('density')
 
 const PLATFORM = { dsh: 'DSH', codex: 'Codex', qoder: 'Qoder', workbuddy: 'WorkBuddy' }
-const LEVEL_TEXT = { failed: '中断/失败', blocked: '阻塞', stale: '停滞', unfinished: '未完成' }
+const LEVEL_TEXT = { failed: '明确失败', interrupted: '执行中断', waiting: '可能需要回复', blocked: '等待前置任务', stale: '长时间无更新', unfinished: '进度待确认' }
+const viewEl = document.getElementById('view')
+viewEl.addEventListener('change', render)
+let lastSyncedAt = null
 // 从文件直接打开时（file://），相对路径没有服务，指向本机集线器。
 const API = location.protocol === 'file:' ? 'http://127.0.0.1:7801' : ''
 
@@ -310,7 +370,7 @@ async function apiJson(target, options) {
 }
 const ORDER = ['dsh', 'codex', 'qoder', 'workbuddy']
 const BUILTIN = ORDER
-const LABEL = { running: '运行中', completed: '已完成', failed: '失败', recent: '刚活动', ended: '已结束' }
+const LABEL = { running: '运行中', completed: '已完成', failed: '明确失败', interrupted: '执行中断', recent: '近期有记录', ended: '历史 / 当前状态未知' }
 const POLL = 5000
 
 /** Trunk order: built-ins in a stable order, then user sources as declared. */
@@ -326,14 +386,16 @@ function platformLabel(id) {
   return PLATFORM[id] ?? id
 }
 
-const CARD_W = 292
-const CARD_H = 64
-const NODE_W = 178
-const NODE_H = 46
+const CARD_W = 360
+const CARD_H = 96
+const NODE_W = 228
+const NODE_H = 82
 const GAP_X = 52
 const LANE_GAP = 12
 const GROUP_H = 30
 const PAD = 16
+const COL_GAP = 20
+const ROW_GAP = 10
 
 let sessions = []
 let platforms = []
@@ -350,7 +412,7 @@ const deepLink = (() => {
   const params = new URLSearchParams(location.search)
   const platform = params.get('open')
   const id = params.get('id')
-  return platform !== null && id !== null && platform !== '' && id !== '' ? { platform, id } : null
+  return platform !== null && id !== null && platform !== '' && id !== '' ? { platform, id, event: params.get('event') } : null
 })()
 let deepLinkDone = false
 
@@ -396,7 +458,7 @@ function matches(s) {
 
 /** Visible sessions grouped by platform, capped unless "显示全部". */
 function groups() {
-  const rows = sessions.filter(matches)
+  const rows = sessions.filter(matches).filter(s => !s.parentId || !sessions.some(p => p.platform === s.platform && p.id === s.parentId))
   const cap = isMobile() || densityEl.value === 'all' ? Infinity : 8
   const out = []
   for (const id of platformOrder()) {
@@ -411,39 +473,62 @@ function groups() {
   return out
 }
 
-/** Lay out lanes: one session card plus its flow chips, top to bottom. */
-function layout() {
+/**
+ * Lay out lanes: one session card plus its flow chips.
+ * The chain wraps into as many columns as the window is wide, so dragging the
+ * window wider reveals more of the flow instead of pushing it off-screen.
+ */
+function layout(available = 1280) {
   const cards = []
   const nodes = []
   const wires = []
   const headers = []
+  const usable = Math.max(PAD * 2 + CARD_W + NODE_W + GAP_X, Math.floor(available))
+  const flowWidth = usable - PAD - CARD_W - GAP_X
+  const perRow = Math.max(1, Math.min(9, Math.floor((flowWidth + COL_GAP) / (NODE_W + COL_GAP))))
   let y = PAD
-  let maxX = PAD + CARD_W + 320
+  let maxX = usable
   for (const group of groups()) {
     headers.push({ platform: group.platform, y, total: group.total, running: group.running })
     y += GROUP_H
     for (const session of group.sessions) {
-      const cardY = y + (NODE_H + 18 - CARD_H) / 2
+      const flow = session.flow ?? []
+      const rows = Math.max(1, Math.ceil(flow.length / perRow))
+      const blockH = rows * NODE_H + (rows - 1) * ROW_GAP
+      const laneH = Math.max(CARD_H, blockH)
+      const cardY = y + (laneH - CARD_H) / 2
       cards.push({ session, x: PAD, y: cardY })
-      let nodeX = PAD + CARD_W + GAP_X
-      let previous = { x: PAD + CARD_W, y: cardY + CARD_H / 2 }
-      for (const node of session.flow ?? []) {
-        const nodeY = y + (NODE_H + 18 - NODE_H) / 2
-        nodes.push({ session, node, x: nodeX, y: nodeY })
-        wires.push({ kind: 'flow', x1: previous.x, y1: previous.y, x2: nodeX, y2: nodeY + NODE_H / 2 })
-        previous = { x: nodeX + NODE_W, y: nodeY + NODE_H / 2 }
-        nodeX += NODE_W + 22
-      }
-      maxX = Math.max(maxX, nodeX)
-      y += NODE_H + 18 + LANE_GAP
+      const startX = PAD + CARD_W + GAP_X
+      let previous = null
+      flow.forEach((node, index) => {
+        const column = index % perRow
+        const row = Math.floor(index / perRow)
+        const x = startX + column * (NODE_W + COL_GAP)
+        const nodeY = y + row * (NODE_H + ROW_GAP) + (laneH - blockH) / 2
+        nodes.push({ session, node, x, y: nodeY })
+        if (index === 0) {
+          wires.push({ kind: 'flow', x1: PAD + CARD_W, y1: cardY + CARD_H / 2, x2: x, y2: nodeY + NODE_H / 2 })
+        } else if (column === 0) {
+          wires.push({ kind: 'wrap', x1: previous.x + NODE_W / 2, y1: previous.y + NODE_H, x2: x + NODE_W / 2, y2: nodeY })
+        } else {
+          wires.push({ kind: 'flow', x1: previous.x + NODE_W, y1: previous.y + NODE_H / 2, x2: x, y2: nodeY + NODE_H / 2 })
+        }
+        previous = { x, y: nodeY }
+      })
+      maxX = Math.max(maxX, flow.length === 0 ? startX : startX + Math.min(flow.length, perRow) * (NODE_W + COL_GAP) - COL_GAP)
+      y += laneH + LANE_GAP
     }
     y += 10
   }
-  return { cards, nodes, wires, headers, width: maxX + PAD, height: y + PAD }
+  return { cards, nodes, wires, headers, width: Math.max(maxX + PAD, usable), height: y + PAD, perRow }
 }
 
-/** Cubic wire between two points. */
+/** Cubic wire between two points; wrapped chains bend vertically. */
 function wirePath(wire) {
+  if (wire.kind === 'wrap') {
+    const midY = (wire.y1 + wire.y2) / 2
+    return `M${wire.x1},${wire.y1} C${wire.x1},${midY} ${wire.x2},${midY} ${wire.x2},${wire.y2}`
+  }
   const mid = (wire.x1 + wire.x2) / 2
   return `M${wire.x1},${wire.y1} C${mid},${wire.y1} ${mid},${wire.y2} ${wire.x2},${wire.y2}`
 }
@@ -458,12 +543,12 @@ function renderChips() {
     items.push({ id, label: platformLabel(id), count: counts[id] ?? 0, available: known ? known.available : false })
   }
   chipsEl.innerHTML = items.map((item) => `
-    <span class="chip-btn" data-id="${esc(item.id)}" data-on="${platformFilter === item.id}"
+    <button type="button" class="chip-btn" data-id="${esc(item.id)}" data-on="${platformFilter === item.id}"
           data-alert="${item.alert === true}">
       ${esc(item.label)} <b>${item.count}</b>${item.available === false ? ' ⚠' : ''}
-    </span>`).join('')
+    </button>`).join('')
   for (const chip of chipsEl.querySelectorAll('.chip-btn')) {
-    chip.addEventListener('click', () => { platformFilter = chip.dataset.id; renderChips(); render() })
+    chip.addEventListener('click', () => { platformFilter = chip.dataset.id; if (platformFilter !== 'attention' && viewEl.value === 'attention') viewEl.value = 'overview'; renderChips(); render() })
   }
 }
 
@@ -474,9 +559,9 @@ function isMobile() {
 }
 
 /** Shareable link that opens one session on whatever host the phone is using. */
-function sessionLink(platform, id) {
+function sessionLink(platform, id, event = null) {
   const base = location.href.split('?')[0].split('#')[0]
-  return `${base}?open=${encodeURIComponent(platform)}&id=${encodeURIComponent(id)}`
+  return `${base}?open=${encodeURIComponent(platform)}&id=${encodeURIComponent(id)}${event ? `&event=${encodeURIComponent(event)}` : ''}`
 }
 
 /** Copy text, falling back to a temporary textarea outside secure contexts (plain http LAN). */
@@ -592,11 +677,33 @@ function renderIssues() {
   }
 }
 
+function renderOverview() {
+  planeEl.style.width = ''
+  planeEl.style.height = ''
+  const rows = sessions.filter(matches).filter(s => !s.parentId || !sessions.some(p => p.platform === s.platform && p.id === s.parentId)).filter(s => viewEl.value !== 'attention' || s.attention)
+  if (!rows.length) {
+    planeEl.innerHTML = `<div class="empty">${viewEl.value === 'attention' ? '当前没有匹配的待关注会话。可切换“全部会话”查看历史。' : '没有匹配的会话。'}</div>`
+    return
+  }
+  planeEl.innerHTML = `<div class="overview-list">${rows.map(s => `<article class="overview-card" data-selected="${selected === s.id && selectedPlatform === s.platform}">
+    <div class="overview-meta"><span>${esc(platformLabel(s.platform))}</span><span>${esc(LABEL[s.status] ?? s.status)}</span><span>${rel(s.updatedAt)}</span></div>
+    <h3>${esc(s.title)}</h3>
+    <p class="overview-user excerpt">你说：${esc(s.summary?.user?.text ?? '此来源暂未提供发言节选')}</p>
+    <p class="excerpt">AI：${esc(s.summary?.assistant?.text ?? '打开详情读取最近回复')}</p>
+    ${s.attention ? `<p class="overview-reason" data-level="${esc(s.attention.level)}"><b>${esc(LEVEL_TEXT[s.attention.level] ?? '需要关注')}</b> · ${esc(s.attention.reasons?.[0] ?? '')}</p>` : ''}
+    <button class="plain" data-open-platform="${esc(s.platform)}" data-open-id="${esc(s.id)}">查看对话与依据</button>
+  </article>`).join('')}</div>`
+  for (const button of planeEl.querySelectorAll('[data-open-id]')) button.addEventListener('click', () => select(button.dataset.openPlatform, button.dataset.openId))
+}
+
+
 function render() {
   const running = sessions.filter((s) => s.status === 'running').length
   countsEl.textContent = `${sessions.length} 个会话 · 运行中 ${running}`
-  stampEl.textContent = lastError ? `刷新失败：${lastError}` : `更新于 ${clock(Date.now())}`
+  stampEl.textContent = lastError ? `刷新失败：${lastError}` : `同步于 ${clock(lastSyncedAt)}`
   renderIssues()
+  document.getElementById('source-health').innerHTML = platforms.map(p => `<span class="${p.error || !p.available ? 'offline' : ''}">${esc(platformLabel(p.id))}：${p.error ? '读取失败，状态未知' : !p.available ? '未发现可读数据' : p.id === 'dsh' && !p.detail?.api ? '历史可读，实时接口未连通' : '数据可读'}</span>`).join('')
+  if (viewEl.value !== 'flow') { renderOverview(); return }
 
   // Phones get a vertical list: the canvas is wider than the screen and cannot fit.
   if (isMobile()) {
@@ -604,7 +711,9 @@ function render() {
     return
   }
 
-  const model = layout()
+  const available = Math.max(600, (canvasEl.clientWidth || window.innerWidth) - 8)
+  const model = layout(available)
+  const keepScroll = canvasEl.scrollTop
   planeEl.style.width = `${model.width}px`
   planeEl.style.height = `${model.height}px`
   const parts = []
@@ -618,7 +727,7 @@ function render() {
   for (const card of model.cards) {
     const s = card.session
     parts.push(`
-      <div class="card" data-id="${esc(s.id)}" data-platform="${esc(s.platform)}" data-selected="${selected === s.id}"
+      <div class="card" data-id="${esc(s.id)}" data-platform="${esc(s.platform)}" data-selected="${selected === s.id && selectedPlatform === s.platform}"
            data-attention="${esc(s.attention ? s.attention.level : 'none')}"
            style="left:${card.x}px;top:${card.y}px;width:${CARD_W}px;height:${CARD_H}px"
            title="${esc((s.attention ? s.attention.reasons.join('；') + ' — ' : '') + (s.cwd ?? ''))}">
@@ -636,7 +745,7 @@ function render() {
   }
   for (const item of model.nodes) {
     parts.push(`
-      <div class="node" data-s="${esc(item.node.status)}" data-mine="${item.node.mine === true}" data-id="${esc(item.session.id)}" data-platform="${esc(item.session.platform)}"
+      <div class="node" data-s="${esc(item.node.status)}" data-mine="${item.node.mine === true}" data-id="${esc(item.node.targetId ?? item.session.id)}" data-platform="${esc(item.node.targetPlatform ?? item.session.platform)}" data-event="${esc(item.node.eventId ?? '')}"
            style="left:${item.x}px;top:${item.y}px;width:${NODE_W}px;height:${NODE_H}px" title="${esc(item.node.detail)}">
         <div class="node-label">${esc(item.node.label)} · ${esc(item.node.kind)}</div>
         <div class="node-text">${esc(item.node.detail)}</div>
@@ -648,12 +757,13 @@ function render() {
   }
   for (const el of planeEl.querySelectorAll('.card, .node')) {
     el.addEventListener('click', () => {
-      select(el.dataset.platform, el.dataset.id)
+      select(el.dataset.platform, el.dataset.id, el.dataset.event || null)
     })
   }
   for (const el of planeEl.querySelectorAll('.card')) {
     attachLongPress(el, el.dataset.platform, el.dataset.id)
   }
+  canvasEl.scrollTop = keepScroll
 }
 
 function renderMobile() {
@@ -672,7 +782,7 @@ function renderMobile() {
         <span class="stat">${group.total}${group.running > 0 ? ` · ${group.running} 在跑` : ''}</span>
       </div>
       ${group.sessions.map((s) => `
-        <div class="m-card" data-id="${esc(s.id)}" data-platform="${esc(s.platform)}" data-selected="${selected === s.id}"
+        <div class="m-card" data-id="${esc(s.id)}" data-platform="${esc(s.platform)}" data-selected="${selected === s.id && selectedPlatform === s.platform}"
              data-attention="${esc(s.attention ? s.attention.level : 'none')}">
           <div class="m-row">
             <span class="dot ${esc(s.status)}"></span>
@@ -692,7 +802,9 @@ function renderMobile() {
   }
 }
 
-function select(platform, id) {
+function select(platform, id, event = null) {
+  selectedEvent = event
+  showAllEvents = false
   selected = id
   selectedPlatform = platform
   render()
@@ -712,11 +824,12 @@ function showBanner(text) {
 
 /** Apply one snapshot coming from SSE or the polling fallback. */
 function applyData(data) {
+  lastSyncedAt = data.at ?? Date.now()
   sessions = data.sessions ?? []
   platforms = data.platforms ?? []
   counts = data.counts ?? {}
   attentionCount = data.attentionCount ?? sessions.filter((s) => s.attention).length
-  document.title = attentionCount > 0 ? `(${attentionCount}) 本地集线器` : '本地集线器'
+  document.title = attentionCount > 0 ? `(${attentionCount}) 工作观察台` : '工作观察台'
   lastError = null
   bannerEl.style.display = 'none'
   renderChips()
@@ -726,7 +839,7 @@ function applyData(data) {
     const target = sessions.find((s) => s.id === deepLink.id && s.platform === deepLink.platform)
     if (target !== undefined) {
       deepLinkDone = true
-      select(target.platform, target.id)
+      select(target.platform, target.id, deepLink.event)
     }
   }
 }
@@ -771,44 +884,89 @@ function connectStream() {
   })
 }
 
-async function loadDetail() {
+let detailRequest = 0
+let currentDetail = null
+let selectedEvent = null
+
+function focusEvent(id) {
+  if (!id || !currentDetail) { showToast('当前判断来自状态记录，暂没有对应的对话原句'); return }
+  const found = currentDetail.events.find(event => event.id === id)
+  if (!found) { showToast('该位置不在本次读取范围内，请复制定位信息到原工作台查找'); return }
+  selectedEvent = id
+  if (found.noise || found.synthetic) showAllEvents = true
+  renderDetail()
+  const target = document.getElementById('event-' + id)
+  if (target) { target.scrollIntoView({ block: 'center', behavior: 'auto' }); target.focus({ preventScroll: true }) }
+}
+
+function locationText() {
+  const data = currentDetail
+  if (!data) return ''
+  const event = data.events.find(e => e.id === selectedEvent) ?? data.events.find(e => e.id === data.observation?.evidenceId)
+  const head = data.session
+  return `${platformLabel(head.platform)} · ${head.title}\n会话：${head.id}\n目录：${head.cwd ?? '未提供'}\n时间：${event?.at ? new Date(event.at).toLocaleString() : '未提供'}\n问题：${head.attention?.reasons?.join('；') ?? '查看对话'}\n原句：${event?.text ?? head.summary?.assistant?.text ?? head.summary?.user?.text ?? '该来源暂未提供正文'}\n${sessionLink(head.platform, head.id, event?.id)}`
+}
+
+function renderDetail() {
+  const data = currentDetail
+  if (!data) return
+  const head = data.session ?? {}, allEvents = data.events ?? []
+  const visible = showAllEvents ? allEvents : allEvents.filter(event => !event.noise && !event.synthetic)
+  const summary = head.summary ?? {}
+  const attention = head.attention
+  const nav = data.navigation ?? {}
+  // A desktop URI is local to the device that clicks it, not the server computer.
+  const nativeHere = !/Android|iPhone|iPad|iPod/iu.test(navigator.userAgent) && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+  const nativeUrl = nav.level === 'conversation' && /^codex:\/\/threads\/[a-f0-9-]+$/iu.test(nav.url ?? '') ? nav.url : null
+  const names = { message:'AI 回复', 'turn-start':'开始', 'turn-end':'结束', abort:'中断', error:'错误', agent:'助手', task:'任务', automation:'自动任务', log:'记录', usage:'用量', tool:'工具', 'tool-result':'工具结果', reasoning:'内部记录' }
+  detailEl.innerHTML = `
+    <button class="plain detail-close" id="detail-close">关闭详情</button>
+    <div class="detail-platform">${esc(platformLabel(head.platform))} · ${esc(LABEL[head.status] ?? head.status ?? '状态未知')}</div>
+    <h2>${esc(head.title ?? selected)}</h2>
+    <div class="detail-actions">
+      ${nativeHere && nativeUrl ? `<a class="action-primary" href="${esc(nativeUrl)}" id="native-open">在 Codex 打开</a>` : ''}
+      <button class="plain" id="locate-evidence">定位判断依据</button>
+      <button class="plain" id="copy-location">复制定位信息</button>
+      <button class="plain" id="copy-deeplink">复制此处链接</button>
+    </div>
+    <p class="capability">${esc(nativeHere ? (nav.note ?? '原平台跳转尚未接通。') : '当前入口不确认位于记录所属电脑。请复制定位信息，在那台电脑打开；手机远程唤起尚未接通。')}</p>
+    <div class="human-block mine"><b>${head.parentId ? '上级交给它的要求 / 继承上下文' : '你最近说'}</b><p>${esc(summary.user?.text ?? '当前来源或读取范围内没有你的发言')}</p>${summary.user ? '<button class="plain" id="locate-user">查看原文</button>' : ''}</div>
+    <div class="human-block"><b>AI 最新回复 · 节选</b><p>${esc(summary.assistant?.text ?? '当前读取范围内还没有对应回复')}</p>${summary.assistant ? '<button class="plain" id="locate-assistant">查看原文</button>' : ''}</div>
+    ${attention ? `<div class="human-block concern" data-level="${esc(attention.level)}"><b>${esc(LEVEL_TEXT[attention.level] ?? '需要关注')}${data.observation?.certainty === 'inferred' ? ' · 待核实' : ''}</b><p>${esc(attention.reasons.join('；'))}</p></div>` : '<p class="capability">当前规则未发现待处理项；这不代表结果质量已经验收。</p>'}
+    <div class="kv"><b>最后记录</b><span>${head.updatedAt ? new Date(head.updatedAt).toLocaleString() : '时间未提供'}</span></div>
+    <div class="kv"><b>本次读取</b><span>${new Date(data.observation?.observedAt ?? Date.now()).toLocaleString()}</span></div>
+    ${data.note ? `<p class="capability">${esc(data.note)}</p>` : ''}
+    <details class="source-info"><summary>来源与读取范围</summary><p>${esc(head.cwd ?? '未提供工作目录')}</p><p>${esc(data.transcriptPath ?? '平台状态接口')}</p><p>${data.truncated ? '展示最近一段记录，较早内容可能不在本次范围内。' : '展示当前来源可提供的记录。'}</p></details>
+    <div class="timeline-head"><h3>对话与关键节点</h3><button class="plain" id="toggle-events">${showAllEvents ? '只看对话' : `展开内部记录（${allEvents.length-visible.length}）`}</button></div>
+    <ul class="events">${visible.length ? visible.map(e => `<li id="event-${esc(e.id)}" tabindex="-1" data-k="${esc(e.kind)}" data-mine="${e.role === 'user'}" data-focus="${e.id === selectedEvent}"><div class="event-meta"><span class="t">${e.at ? new Date(e.at).toLocaleString() : '时间未提供'}</span><span class="k">${e.role === 'user' ? '你说' : e.role === 'assistant' ? 'AI 回复' : esc(names[e.kind] ?? '内部记录')}</span><button class="plain event-link" data-event="${esc(e.id)}">定位此条</button></div><div class="x">${String(e.text).length > 1200 ? `<details><summary>${esc(String(e.text).slice(0, 500))}…（展开全文）</summary>${esc(e.text)}</details>` : esc(e.text)}${e.truncated ? '<p class="capability">此条内容较长，展示前 32,000 字；完整内容请在原平台查看。</p>' : ''}</div></li>`).join('') : '<li>当前来源没有可显示的对话正文。</li>'}</ul>`
+  document.getElementById('detail-close')?.addEventListener('click', () => { detailEl.dataset.open = 'false' })
+  document.getElementById('toggle-events').addEventListener('click', () => { showAllEvents = !showAllEvents; renderDetail() })
+  document.getElementById('locate-evidence').addEventListener('click', () => focusEvent(data.observation?.evidenceId))
+  document.getElementById('locate-user')?.addEventListener('click', () => focusEvent(summary.user.id))
+  document.getElementById('locate-assistant')?.addEventListener('click', () => focusEvent(summary.assistant.id))
+  document.getElementById('copy-location').addEventListener('click', async () => showToast(await copyText(locationText()) ? '定位信息已复制，可到原工作台搜索' : '复制失败，请手动选择原文'))
+  document.getElementById('copy-deeplink').addEventListener('click', async () => showToast(await copyText(sessionLink(head.platform, head.id, selectedEvent)) ? '已复制看板定位链接（不含口令）' : '复制失败'))
+  document.getElementById('native-open')?.addEventListener('click', () => showToast('已请求浏览器唤起 Codex；如未打开，请检查浏览器提示'))
+  for (const button of detailEl.querySelectorAll('[data-event]')) button.addEventListener('click', () => { selectedEvent = button.dataset.event; focusEvent(selectedEvent) })
+}
+
+async function loadDetail(background = false) {
   if (selected === null) return
-  detailEl.innerHTML = '<div class="empty">读取…</div>'
+  const request = ++detailRequest, id = selected, platform = selectedPlatform
+  if (!background) { currentDetail = null; detailEl.innerHTML = '<div class="empty">正在读取对话…</div>'; detailEl.dataset.open = 'true' }
   try {
-    const data = await apiJson(`/api/session?platform=${encodeURIComponent(selectedPlatform)}&id=${encodeURIComponent(selected)}`)
-    const head = data.session ?? {}
-    const allEvents = data.events ?? []
-    const visible = (showAllEvents ? allEvents : allEvents.filter((event) => !event.noise && !event.synthetic)).slice(-120)
-    const hiddenCount = allEvents.length - visible.length
-    detailEl.innerHTML = `
-      <button class="plain detail-close" id="detail-close">关闭</button>
-      <h2><span class="tag">${esc(platformLabel(selectedPlatform))}</span>${esc(head.title ?? selected)}</h2>
-      <div class="kv"><b>事件</b><span>${visible.length} 条${!showAllEvents && hiddenCount > 0 ? `（已隐藏 ${hiddenCount} 条系统/工具记录）` : ''}
-        <button class="plain" id="toggle-events" style="margin-left:6px;height:auto;padding:1px 7px">${showAllEvents ? '只看对话' : '看全部'}</button></span></div>
-      <div class="kv"><b>状态</b><span>${esc(LABEL[head.status] ?? head.status ?? '')}${head.model ? ` · ${esc(head.model)}` : ''}</span></div>
-      ${head.attention ? `<div class="reasons">${head.attention.reasons.map((reason) => `<div data-level="${esc(head.attention.level)}">⚠ ${esc(reason)}</div>`).join('')}</div>` : ''}
-      <div class="kv"><b>目录</b><span style="overflow-wrap:anywhere">${esc(head.cwd ?? '—')}</span></div>
-      <div class="kv"><b>计数</b><span>${esc(counterText(head))}</span></div>
-      ${data.transcriptPath ? `<div class="kv"><b>来源</b><span style="overflow-wrap:anywhere">${esc(data.transcriptPath)}</span></div>` : ''}
-      ${data.note ? `<div class="kv"><b>说明</b><span>${esc(data.note)}</span></div>` : ''}
-      <ul class="events">
-        ${visible.length === 0
-          ? '<li style="grid-template-columns:1fr;color:var(--faint)">这条会话没有可读的对话内容，点“看全部”可查看原始事件</li>'
-          : visible.map((e) => `<li data-k="${esc(e.kind)}" data-mine="${e.role === 'user'}"><span class="t">${clock(e.at)}</span><span class="k">${e.role === 'user' ? '你说' : esc(e.kind)}</span><span class="x">${esc(e.text)}</span></li>`).join('')}
-      </ul>`
-    detailEl.dataset.open = 'true'
-    const closeButton = document.getElementById('detail-close')
-    if (closeButton) closeButton.addEventListener('click', () => { detailEl.dataset.open = 'false' })
-    const toggleButton = document.getElementById('toggle-events')
-    if (toggleButton) toggleButton.addEventListener('click', () => {
-      showAllEvents = !showAllEvents
-      void loadDetail()
-    })
+    const data = await apiJson(`/api/session?platform=${encodeURIComponent(platform)}&id=${encodeURIComponent(id)}`)
+    if (request !== detailRequest || id !== selected || platform !== selectedPlatform) return
+    const scroll = detailEl.scrollTop
+    currentDetail = data
+    renderDetail()
+    if (!background && selectedEvent) focusEvent(selectedEvent)
+    else detailEl.scrollTop = background ? scroll : 0
   } catch (error) {
-    detailEl.innerHTML = `<button class="plain detail-close" id="detail-close">关闭</button><div class="err">读取失败：${esc(error)}</div>`
-    detailEl.dataset.open = 'true'
-    const closeButton = document.getElementById('detail-close')
-    if (closeButton) closeButton.addEventListener('click', () => { detailEl.dataset.open = 'false' })
+    if (request !== detailRequest) return
+    if (background) { showToast('详情同步失败，保留上次内容'); return }
+    detailEl.innerHTML = `<button class="plain detail-close" id="detail-close">关闭详情</button><div class="err">读取失败：${esc(error.message ?? error)}</div>`
+    document.getElementById('detail-close').addEventListener('click', () => { detailEl.dataset.open = 'false' })
   }
 }
 
@@ -1002,12 +1160,17 @@ document.getElementById('digest-test').addEventListener('click', async () => {
 })
 modalEl.addEventListener('click', (event) => { if (event.target === modalEl) closeModal() })
 
-window.addEventListener('resize', render)
+let resizeTimer = null
+window.addEventListener('resize', () => {
+  if (resizeTimer !== null) clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(() => { resizeTimer = null; render() }, 120)
+})
 renderChips()
 render()
 loadList()
 connectStream()
 setInterval(() => { if (!document.hidden && !live) loadList() }, 15000)
+setInterval(() => { if (!document.hidden && selected && detailEl.dataset.open === 'true' && !detailEl.querySelector('details[open]') && !window.getSelection()?.toString()) void loadDetail(true) }, 20000)
 </script>
 </body>
 </html>

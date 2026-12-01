@@ -13,3 +13,8 @@ cloudflared.exe
 Thumbs.db
 desktop.ini
 tunnel-url.txt
+
+# build artifacts
+release/
+*.exe
+

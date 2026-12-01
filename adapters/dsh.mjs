@@ -14,6 +14,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import zlib from 'node:zlib'
 import { attentionOf } from '../lib/attention.mjs'
+import { readDshTranscript } from '../lib/dsh-transcript.mjs'
 
 const run = promisify(execFile)
 const ROOT = process.env.DSH_HOME ?? path.join(os.homedir(), '.dsh')
@@ -170,7 +171,7 @@ async function readSessionMeta(file, stat) {
           if (event.type === 'session') {
             value.cwd = value.cwd ?? (typeof event.cwd === 'string' ? event.cwd : null)
             value.createdAt = value.createdAt ?? (typeof event.createdAt === 'number' ? event.createdAt : null)
-          } else if (event.type === 'title' && typeof event.data?.title === 'string' && value.title === null) {
+          } else if ((event.type === 'title' || event.type === 'session/title') && typeof event.data?.title === 'string' && value.title === null) {
             value.title = clip(event.data.title, 120)
           } else if (value.title === null && event.type === 'user/message') {
             const text = extractUserText(event.data)
@@ -400,6 +401,8 @@ export const dshAdapter = {
     }
     const now = Date.now()
     const disk = await diskSessions()
+    const log = disk.get(id)
+    const transcript = log ? await readDshTranscript(log.file).catch(() => null) : null
     const root = (snapshot?.roots ?? []).find((candidate) => candidate.id === id)
     if (root === undefined) {
       const file = disk.get(id)
@@ -408,20 +411,23 @@ export const dshAdapter = {
         session: {
           platform: 'dsh',
           id,
-          title: clip(path.basename(file.cwd ?? '') || id.slice(0, 8), 120),
+          title: clip(file.title ?? (path.basename(file.cwd ?? '') || id.slice(0, 8)), 120),
           cwd: file.cwd ?? null,
           status: now - file.mtimeMs < RECENT_MS ? 'recent' : 'ended',
           updatedAt: file.mtimeMs,
         },
-        events: [{ at: file.mtimeMs, kind: 'log', text: `会话日志 ${path.basename(file.file)} · ${file.size} 字节` }],
-        note: 'DSH 未在运行，只能读到日志文件本身',
+        events: transcript?.events ?? [],
+        truncated: transcript?.truncated ?? false,
+        transcriptPath: file.file,
+        note: (snapshot ? 'DSH 接口在线；这条会话未载入当前进程。' : 'DSH 实时接口暂不可达，当前运行状态未知。') + (transcript?.events.length ? '下面展示已保存的对话。' : '暂未解析出对话正文。'),
       }
     }
-    const events = []
+    const events = transcript ? [...transcript.events] : []
     for (const agent of root.agents ?? []) {
       events.push({
         at: null,
         kind: 'agent',
+        noise: true,
         text: `${agent.name ?? (agent.depth === 0 ? 'lead' : agent.id.slice(0, 8))} · ${agent.running ? '运行中' : agent.ended ? '已收工' : '空闲'} · ${agent.lastTurn ?? 0} 轮`,
       })
     }
@@ -429,13 +435,14 @@ export const dshAdapter = {
       events.push({
         at: null,
         kind: 'task',
+        noise: true,
         text: `${task.status} · ${task.subject}${task.ownerName ? ` · ${task.ownerName}` : ''}`,
       })
     }
     try {
       const detail = await apiGet(`/api/workbench/detail?id=${encodeURIComponent(id)}`)
-      if (typeof detail?.text === 'string' && detail.text !== '') {
-        events.push({ at: null, kind: 'message', text: clip(detail.text, 600) })
+      if (!transcript?.events.length && typeof detail?.text === 'string' && detail.text !== '') {
+        events.push({ at: null, kind: 'message', role: 'assistant', text: detail.text.slice(0, 32000) })
       }
     } catch {
       /* the latest text is optional */
@@ -443,7 +450,9 @@ export const dshAdapter = {
     return {
       session: fromRoot(root, disk, typeof snapshot?.at === 'number' ? snapshot.at : now, now),
       events,
-      note: '数据来自 DSH 的 Agent 工作台接口；完整对话在 DSH 会话里。',
+      truncated: transcript?.truncated ?? false,
+      transcriptPath: log?.file ?? null,
+      note: '状态来自 DSH 工作台接口；对话正文来自本机已保存的日志。',
     }
   },
 }

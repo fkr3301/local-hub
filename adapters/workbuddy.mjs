@@ -93,20 +93,17 @@ function workbuddyAttention(row, now) {
   const status = String(row.status ?? '').toLowerCase()
   const reasons = []
   let level = null
-  if (status === 'error') {
+  if (status === 'error' || status === 'failed') {
     level = 'failed'
-    reasons.push('会话状态为 error')
-  } else if (status === 'terminated') {
-    level = 'unfinished'
-    reasons.push('会话被终止，没有正常结束')
+    reasons.push('平台明确记录本轮执行失败')
+  } else if (status === 'terminated' || status === 'cancelled') {
+    level = 'interrupted'
+    reasons.push('本轮已停止，可能是主动取消；请确认是否需要继续')
   } else if (status === 'active') {
     const age = now - (typeof row.updated_at === 'number' ? row.updated_at : now)
     if (age > 20 * 60 * 1000) {
       level = 'stale'
       reasons.push(`标记 active，但 ${Math.round(age / 60000)} 分钟没有更新`)
-    } else {
-      level = 'unfinished'
-      reasons.push('会话仍处于 active')
     }
   }
   return attentionOf(level, reasons)
@@ -210,7 +207,7 @@ export const workbuddyAdapter = {
 
     return (rows ?? []).map((row) => {
       const use = usage.get(row.id) ?? null
-      const mine = traces.filter((trace) => runningSessions.has(row.id)).length
+      const mine = 0 // Global traces cannot be attributed to a session without a verified session id.
       const flow = []
       if (use !== null) {
         flow.push({
@@ -265,13 +262,15 @@ export const workbuddyAdapter = {
     const runs = await query(
       'select thread_id, automation_id, status, thread_title, result_success, created_at, updated_at, failure_code, reason_code from automation_runs order by updated_at desc limit 500',
     )
-    const mine = (runs ?? []).filter((run) => String(run.thread_id ?? '').startsWith(id) || String(run.automation_id ?? '') === id)
+    const mine = (runs ?? []).filter((run) => String(run.thread_id ?? '') === id)
     const traces = await liveTraces(Date.now())
     const events = []
+    events.push({ id: `status-${row.status}-${row.updated_at}`, at: row.updated_at ?? null, kind: ['error', 'failed'].includes(row.status) ? 'error' : ['terminated', 'cancelled'].includes(row.status) ? 'abort' : 'state', text: `平台记录的会话状态：${row.status}` })
     if (use !== null) {
       events.push({
         at: typeof use.updated_at === 'number' ? use.updated_at : null,
         kind: 'usage',
+        noise: true,
         text: `tokens 已用 ${use.used ?? '?'} / 上下文 ${use.size ?? '?'}`,
       })
     }
@@ -282,7 +281,7 @@ export const workbuddyAdapter = {
         text: `${run.status ?? '?'}${run.result_success === 1 ? ' · 成功' : ''}${run.failure_code ? ` · ${run.failure_code}` : ''}${run.reason_code ? ` · ${run.reason_code}` : ''}`,
       })
     }
-    for (const trace of traces) {
+    for (const trace of []) { // Do not attach unrelated global traces to this conversation.
       events.push({
         at: trace.startedAt,
         kind: 'trace',
@@ -299,6 +298,7 @@ export const workbuddyAdapter = {
         status: statusOf(row.status),
         updatedAt: typeof row.updated_at === 'number' ? row.updated_at : null,
         counters: { tokens: use?.used ?? null, contextSize: use?.size ?? null },
+        attention: workbuddyAttention(row, Date.now()),
       },
       events,
       note: 'WorkBuddy 的会话内容存在它自己的数据库里，这里只读取会话元数据、用量与自动化运行记录，不解析对话正文。',

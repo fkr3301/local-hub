@@ -9,6 +9,7 @@ import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { attentionOf } from '../lib/attention.mjs'
+import { summaryOf, humanText } from '../lib/observation.mjs'
 
 const ROOT = process.env.QODER_HOME ?? path.join(os.homedir(), '.qoder-cn')
 const PROJECTS = path.join(ROOT, 'projects')
@@ -33,7 +34,7 @@ function contentText(message) {
     if (typeof block === 'string') parts.push(block)
     else if (block !== null && typeof block === 'object' && typeof block.text === 'string') parts.push(block.text)
   }
-  return parts.join(' ')
+  return humanText(content)
 }
 
 /** Count tool invocations inside one assistant message. */
@@ -60,7 +61,7 @@ function describe(record) {
       const role = record.type === 'user' ? 'user' : 'assistant'
       const text = contentText(record.message).trim()
       if (text === '') return { at, kind: 'empty', role, noise: true, text: '（非文字消息）' }
-      return { at, kind: 'message', role, text: clip(`${role === 'user' ? '你' : 'Qoder'}：${text}`) }
+      return { at, kind: 'message', role, text: text.slice(0, 32000), truncated: text.length > 32000 }
     }
     case 'attachment':
       return { at, kind: 'attachment', noise: true, text: clip(record.attachment?.content ?? record.attachment?.name ?? '附件') }
@@ -100,6 +101,7 @@ async function parseTranscript(file) {
     last: null,
     events: [],
     total: 0,
+    recentMessages: [],
   }
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue
@@ -124,7 +126,8 @@ async function parseTranscript(file) {
       value.replies += 1
       value.tools += toolCount(record.message)
     }
-    const described = describe(record)
+    const described = { id: `qoder-${value.total}`, ...describe(record) }
+    if (described.kind === 'message') { value.recentMessages.push(described); if (value.recentMessages.length > 8) value.recentMessages.shift() }
     value.last = described
     value.events.push(described)
     if (value.events.length > MAX_EVENTS) value.events.shift()
@@ -204,9 +207,11 @@ function flowOf(items, parsed) {
     const messages = (parsed?.events ?? []).filter((event) => event.kind === 'message').slice(-4)
     for (const event of messages) {
       chips.push({
+        eventId: event.id,
+        role: event.role,
         kind: 'message',
-        label: String(event.text).startsWith('你：') ? '你说' : '回复',
-        detail: event.text,
+        label: event.role === 'user' ? '你说' : '回复',
+        detail: clip(event.text),
         status: 'idle',
         at: event.at ?? null,
         mine: event.role === 'user',
@@ -296,6 +301,7 @@ export const qoderAdapter = {
         usage: null,
         lastActivity: parsed.last,
         flow: flowOf(planItems, parsed),
+        summary: summaryOf(parsed.recentMessages),
         attention: qoderAttention(planItems, parsed.mtimeMs, now),
         transcript: path.basename(entry.file),
       })
@@ -345,9 +351,11 @@ export const qoderAdapter = {
           tasksDone: done,
         },
         lastActivity: parsed.last,
+        summary: summaryOf(parsed.recentMessages),
         attention: qoderAttention(planItems, parsed.mtimeMs, now),
       },
-      events: parsed.events,
+      events: [...new Map([...parsed.recentMessages, ...parsed.events].map(event => [event.id, event])).values()].sort((a,b) => Number(a.id.split('-').pop())-Number(b.id.split('-').pop())),
+      truncated: parsed.total > MAX_EVENTS,
       tasks: planItems ?? [],
       transcriptPath: entry.file,
     }

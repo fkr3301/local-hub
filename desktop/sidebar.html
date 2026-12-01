@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'">
+  <title>工作观察台</title>
+  <link rel="stylesheet" href="sidebar.css">
+</head>
+<body class="collapsed">
+  <div id="app">
+    <button id="handle" type="button" aria-label="展开工作观察台">
+      <span>工作观察台</span>
+      <span class="handle-dot" aria-hidden="true"></span>
+    </button>
+    <aside id="panel" aria-label="工作观察台侧边栏">
+      <header class="topbar">
+        <div>
+          <h1>工作观察台</h1>
+          <p id="sync-state">正在连接本机观察服务…</p>
+        </div>
+        <div class="window-actions">
+          <button id="pin-button" class="icon-button" type="button" title="固定展开" aria-label="固定展开">钉</button>
+          <button id="collapse-button" class="icon-button" type="button" title="收起" aria-label="收起">›</button>
+          <button id="quit-button" class="icon-button" type="button" title="退出" aria-label="退出">×</button>
+        </div>
+      </header>
+      <div id="service-banner" class="service-banner" hidden></div>
+      <nav class="filters" aria-label="查看范围">
+        <button id="filter-attention" class="filter active" type="button">运行与关注</button>
+        <button id="filter-all" class="filter" type="button">全部历史</button>
+        <span id="summary-count" class="summary-count"></span>
+      </nav>
+      <main id="content">
+        <section id="tree-view">
+          <div id="tree" class="tree"></div>
+          <div id="empty-state" class="empty-state" hidden>
+            <strong>暂时没有可显示的会话</strong>
+            <span>服务连接正常后，这里会自动更新。</span>
+          </div>
+        </section>
+        <section id="detail-view" hidden>
+          <button id="back-button" class="back-button" type="button">← 返回分支树</button>
+          <article id="detail" class="detail"></article>
+        </section>
+      </main>
+    </aside>
+  </div>
+  <script src="sidebar.js"></script>
+</body>
+</html>

@@ -9,11 +9,12 @@ import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { attentionOf } from '../lib/attention.mjs'
+import { summaryOf, humanText } from '../lib/observation.mjs'
 
 const ROOT = process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex')
 const SESSIONS_DIR = path.join(ROOT, 'sessions')
 const DB_PATH = path.join(ROOT, 'sqlite', 'codex.db')
-const MAX_EVENTS = 120
+const MAX_EVENTS = 400
 const MAX_TEXT = 240
 
 let sqliteModule
@@ -143,7 +144,7 @@ function contentText(content) {
     if (typeof block === 'string') parts.push(block)
     else if (block !== null && typeof block === 'object' && typeof block.text === 'string') parts.push(block.text)
   }
-  return parts.join(' ')
+  return humanText(content)
 }
 
 /** Human summary of one token accounting record. */
@@ -228,7 +229,7 @@ function describeItem(at, payload) {
       if (role === 'user' && isSynthetic(text)) {
         return { at, kind: 'system-injected', role, synthetic: true, noise: true, text: clip(text, 120) }
       }
-      return { at, kind: 'message', role, text: clip(`${role === 'user' ? '你' : '助手'}：${text}`) }
+      return { at, kind: 'message', role, channel: payload.channel ?? null, text: text.slice(0, 32000), truncated: text.length > 32000 }
     }
     case 'reasoning':
       return { at, kind: 'reasoning', noise: true, text: clip(contentText(payload.summary ?? payload.content) || '思考') }
@@ -288,6 +289,9 @@ async function parseRollout(file) {
     events: [],
     total: 0,
     usage: null,
+    recentMessages: [],
+    turnId: null,
+    lastTurnStart: null,
   }
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue
@@ -301,7 +305,9 @@ async function parseRollout(file) {
     if (value.meta === null && record.type === 'session_meta') {
       value.meta = {
         threadId: record.payload?.id ?? null,
-        parentId: record.payload?.session_id ?? null,
+        parentId: record.payload?.parent_thread_id ?? record.payload?.source?.subagent?.thread_spawn?.parent_thread_id ?? null,
+        agentName: record.payload?.agent_path ?? record.payload?.agent_nickname ?? null,
+        internal: Boolean(record.payload?.source?.subagent?.other),
         model: record.payload?.model ?? null,
         cwd: record.payload?.cwd ?? null,
         startedAt: typeof record.timestamp === 'string' ? Date.parse(record.timestamp) : null,
@@ -312,8 +318,12 @@ async function parseRollout(file) {
       if (kind === 'task_started') {
         value.turns += 1
         value.completed = false
+        value.aborted = false
+        value.turnId = record.payload?.turn_id ?? `turn-${value.turns}`
+        value.lastTurnStart = typeof record.timestamp === 'string' ? Date.parse(record.timestamp) : null
       } else if (kind === 'task_complete') {
         value.completed = true
+        value.aborted = false
       } else if (kind === 'turn_aborted') {
         value.aborted = true
       } else if (kind === 'token_count') {
@@ -326,7 +336,13 @@ async function parseRollout(file) {
     }
     const described = describe(record)
     value.last = described
-    value.events.push({ ordinal: record.ordinal ?? value.total - 1, ...described })
+    const ordinal = record.ordinal ?? value.total - 1
+    const event = { ordinal, id: `codex-${ordinal}`, turnId: value.turnId, ...described }
+    value.events.push(event)
+    if (event.kind === 'message' && !event.noise) {
+      value.recentMessages.push(event)
+      if (value.recentMessages.length > 8) value.recentMessages.shift()
+    }
     if (value.events.length > MAX_EVENTS) value.events.shift()
   }
 
@@ -356,7 +372,7 @@ async function refreshIndex(files) {
 /** Decide the display status of one thread. */
 function statusOf({ activeAt, parsed, updatedAt, now }) {
   if (activeAt !== null && activeAt !== undefined && now - activeAt < 30 * 60 * 1000) return 'running'
-  if (parsed?.aborted === true && parsed?.completed !== true) return 'failed'
+  if (parsed?.aborted === true && parsed?.completed !== true) return 'interrupted'
   if (parsed?.completed === true) return 'completed'
   if (updatedAt !== null && updatedAt !== undefined && now - updatedAt < 10 * 60 * 1000) return 'recent'
   return 'ended'
@@ -365,13 +381,15 @@ function statusOf({ activeAt, parsed, updatedAt, now }) {
 /** Pick a short, readable flow of the newest interesting events. */
 function flowOf(parsed) {
   if (parsed === null || parsed?.events === undefined) return []
-  const interesting = new Set(['turn-start', 'turn-end', 'tool', 'tool-result', 'message', 'abort'])
-  const picked = parsed.events.filter((event) => interesting.has(event.kind)).slice(-5)
+  const interesting = new Set(['turn-start', 'turn-end', 'message', 'abort'])
+  const picked = parsed.events.filter((event) => interesting.has(event.kind) && !event.noise && !event.synthetic).slice(-5)
   return picked.map((event) => ({
+    eventId: event.id,
+    role: event.role,
     kind: event.kind,
-    label: event.kind === 'tool' ? '工具' : event.kind === 'tool-result' ? '结果' : event.kind === 'message' ? '消息' : event.kind === 'abort' ? '中断' : event.kind === 'turn-start' ? '开始' : '完成',
-    detail: event.text ?? '',
-    status: event.kind === 'abort' ? 'failed' : event.kind === 'turn-end' ? 'completed' : event.kind === 'turn-start' ? 'running' : 'idle',
+    label: event.kind === 'tool' ? '工具' : event.kind === 'tool-result' ? '结果' : event.kind === 'message' ? (event.role === 'user' ? '你说' : 'AI 回复') : event.kind === 'abort' ? '中断' : event.kind === 'turn-start' ? '开始' : '完成',
+    detail: clip(event.text ?? ''),
+    status: event.kind === 'abort' ? 'interrupted' : event.kind === 'turn-end' ? 'completed' : event.kind === 'turn-start' ? 'running' : 'idle',
     at: event.at ?? null,
     mine: event.role === 'user',
   }))
@@ -383,16 +401,16 @@ function codexAttention(parsed, running, now) {
   const reasons = []
   let level = null
   if (parsed.aborted === true && parsed.completed !== true) {
-    level = 'failed'
-    reasons.push('上次执行被中断（turn_aborted）')
+    level = 'interrupted'
+    reasons.push('本轮执行中断，可能是主动停止；请查看原文确认是否需要继续')
   }
   if (parsed.completed !== true && (parsed.turns ?? 0) > 0 && running !== true) {
     level = level ?? 'unfinished'
-    reasons.push('最后一轮没有收尾（没有看到 task_complete）')
+    reasons.push('尚未读到本轮结束记录，当前进度需要确认')
   }
-  if (running === true && typeof parsed.mtimeMs === 'number' && now - parsed.mtimeMs > 20 * 60 * 1000) {
+  if (running === true && typeof parsed.mtimeMs === 'number' && now - Math.max(parsed.mtimeMs, parsed.last?.at ?? 0) > 20 * 60 * 1000) {
     level = level ?? 'stale'
-    reasons.push('标记运行中，但 20 分钟没有新写入')
+    reasons.push('标记运行中，但 20 分钟没有新记录；可能仍在执行或等待')
   }
   return attentionOf(level, reasons)
 }
@@ -413,6 +431,9 @@ function toSession(threadId, catalogRow, parsed, file, now, activeAt) {
   return {
     platform: 'codex',
     id: threadId,
+    parentId: parsed?.meta?.parentId ?? null,
+    agentName: parsed?.meta?.agentName ?? null,
+    internal: parsed?.meta?.internal === true,
     title: clip(title, 120),
     cwd: catalogRow?.cwd ?? parsed?.meta?.cwd ?? null,
     model: catalogRow?.model ?? parsed?.meta?.model ?? null,
@@ -430,6 +451,8 @@ function toSession(threadId, catalogRow, parsed, file, now, activeAt) {
     usage: parsed?.usage ?? null,
     lastActivity: parsed?.last ?? null,
     flow: flowOf(parsed),
+    summary: summaryOf(parsed?.recentMessages ?? []),
+    source: { mode: 'transcript', readable: parsed !== null, observedAt: now },
     attention: codexAttention(parsed, status === 'running', now),
     transcript: file === undefined ? null : path.basename(file),
   }
@@ -503,7 +526,8 @@ export const codexAdapter = {
     const session = toSession(id, catalogRows.get(id) ?? null, parsed, file, now, active.get(id) ?? null)
     return {
       session,
-      events: parsed.events,
+      events: [...new Map([...parsed.events, ...parsed.recentMessages].map(event => [event.id, event])).values()].sort((a,b) => a.ordinal-b.ordinal),
+      truncated: parsed.total > MAX_EVENTS,
       transcriptPath: file,
     }
   },

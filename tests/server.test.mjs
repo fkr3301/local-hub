@@ -1,0 +1,82 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { promises as fs } from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
+
+async function freePort() {
+  const server = net.createServer()
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  const port = server.address().port
+  await new Promise(resolve => server.close(resolve))
+  return port
+}
+
+async function waitForHealth(url, child) {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    if (child.exitCode !== null) throw new Error(`server exited with ${child.exitCode}`)
+    try {
+      const response = await fetch(`${url}/api/health`, { headers: { authorization: 'Bearer test-token' } })
+      if (response.ok) return
+    } catch {
+      // The server may not have bound the port yet.
+    }
+    await pause(100)
+  }
+  throw new Error('server did not become healthy')
+}
+
+test('GET /api/tree returns the same session total as the flat snapshot', async () => {
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'local-hub-server-'))
+  const port = await freePort()
+  const child = spawn(process.execPath, ['server.mjs'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      LOCAL_HOST: '127.0.0.1',
+      LOCAL_HUB_HOST: '127.0.0.1',
+      LOCAL_HUB_PORT: String(port),
+      LOCAL_HUB_TOKEN: 'test-token',
+      NODE_NO_WARNINGS: '1',
+      LOCAL_HUB_SOURCES: path.join(temp, 'sources.json'),
+      CODEX_HOME: path.join(temp, 'codex'),
+      DSH_HOME: path.join(temp, 'dsh'),
+      QODER_HOME: path.join(temp, 'qoder'),
+      WORKBUDDY_HOME: path.join(temp, 'workbuddy'),
+    },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+  })
+  let stderr = ''
+  child.stderr.on('data', chunk => { stderr += chunk })
+
+  try {
+    const base = `http://127.0.0.1:${port}`
+    await waitForHealth(base, child)
+    const headers = { authorization: 'Bearer test-token' }
+    const treeResponse = await fetch(`${base}/api/tree`, { headers })
+    assert.equal(treeResponse.status, 200)
+    const tree = await treeResponse.json()
+    const sessionsResponse = await fetch(`${base}/api/sessions?nocustom=1`, { headers })
+    const sessions = await sessionsResponse.json()
+    assert.equal(tree.counts.total, sessions.sessions.length)
+    assert.ok(Array.isArray(tree.platforms))
+    assert.equal(typeof tree.at, 'number')
+    child.send('shutdown')
+    const [exitCode] = await once(child, 'exit')
+    assert.equal(exitCode, 0)
+  } finally {
+    if (child.exitCode === null) child.kill()
+    await fs.rm(temp, { recursive: true, force: true })
+    if (stderr.trim() !== '') process.stderr.write(stderr)
+  }
+})
