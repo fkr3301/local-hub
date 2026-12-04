@@ -20,7 +20,7 @@ const state = {
   snapshot: null,
   service: { connected: false, stale: false, error: null, lastSnapshotAt: null },
   window: { expanded: false, pinned: false },
-  filter: saved.filter === 'all' ? 'all' : 'attention',
+  filter: saved.historyVersion === 1 && saved.filter === 'attention' ? 'attention' : 'all',
   selectedKey: saved.selectedKey ?? null,
   expandedPlatforms: new Set(saved.expandedPlatforms ?? ['codex', 'dsh', 'qoder', 'workbuddy']),
   expandedNodes: new Set(saved.expandedNodes ?? []),
@@ -39,10 +39,20 @@ const summaryCount = document.querySelector('#summary-count')
 const filterAttention = document.querySelector('#filter-attention')
 const filterAll = document.querySelector('#filter-all')
 const pinButton = document.querySelector('#pin-button')
+const filterPending = document.querySelector('#filter-pending')
+const taskLedger = new window.TaskLedger(localStorage)
+let currentTaskNode = null
+function allNodes() {
+  const nodes = []
+  const walk = node => { nodes.push(node); node.children.forEach(walk) }
+  for (const platform of state.snapshot?.platforms || []) platform.sessions.forEach(walk)
+  return nodes
+}
 
 function saveState() {
   localStorage.setItem(storageKey, JSON.stringify({
     filter: state.filter,
+    historyVersion: 1,
     selectedKey: state.selectedKey,
     expandedPlatforms: [...state.expandedPlatforms],
     expandedNodes: [...state.expandedNodes],
@@ -89,165 +99,93 @@ function rememberNodes(nodes) {
   }
 }
 
-/** Flatten a session's assistant branches in display order, keeping depth. */
-function flattenBranches(node, depth, out = []) {
-  for (const child of node.children) {
-    out.push({ node: child, depth })
-    flattenBranches(child, depth + 1, out)
-  }
-  return out
-}
 
-/** One assistant branch: a small chip hanging to the right of its session card. */
-function renderBranchChip(entry) {
-  const key = nodeKey(entry.node)
-  const chip = element('button', `branch-chip${state.selectedKey === key ? ' selected' : ''}`)
-  chip.type = 'button'
-  chip.dataset.depth = String(Math.min(entry.depth, 4))
-  if (entry.node.aggregate.attentionCount > 0) chip.classList.add('attention')
-  chip.append(element('span', 'chip-arrow', '→'))
-  chip.append(element('span', 'chip-title', entry.node.title))
-  chip.append(element('span', 'chip-meta', statusLabels[entry.node.status] ?? entry.node.status ?? ''))
-  chip.title = entry.node.title
-  chip.addEventListener('click', event => {
-    event.stopPropagation()
-    selectNode(entry.node)
-  })
-  return chip
-}
-
-/** One execution step of the conversation (your words / AI reply / tool / break point). */
-function renderFlowChip(step, node) {
-  const chip = element('button', 'branch-chip flow-chip')
-  chip.type = 'button'
-  chip.dataset.kind = String(step.kind ?? 'step')
-  if (step.mine === true) chip.classList.add('mine')
-  if (step.status === 'failed' || step.kind === 'abort') chip.classList.add('attention')
-  chip.append(element('span', 'chip-arrow', '→'))
-  chip.append(element('span', 'chip-step', step.label ?? step.kind ?? ''))
-  if (typeof step.detail === 'string' && step.detail !== '') {
-    chip.append(element('span', 'chip-detail', step.detail.length > 70 ? `${step.detail.slice(0, 70)}…` : step.detail))
-  }
-  chip.title = step.detail ?? step.label ?? ''
-  chip.addEventListener('click', event => {
-    event.stopPropagation()
-    selectNode(node)
-  })
-  return chip
-}
-
-/**
- * One root conversation as a horizontal lane: the card on the left, its
- * execution steps (and assistant branches) flowing to the right. The chain is a
- * wrapping flex row, so widening the panel reveals more of it.
- */
-function renderLane(node) {
-  const key = nodeKey(node)
-  const lane = element('div', 'branch-lane')
-  lane.dataset.selected = state.selectedKey === key ? 'true' : 'false'
-
-  const card = element('div', 'branch-card')
-  card.tabIndex = 0
-  card.setAttribute('role', 'button')
-  card.setAttribute('aria-label', `${node.title}，${statusLabels[node.status] ?? node.status}`)
-
-  const head = element('div', 'branch-head')
-  const toggle = element('button', 'branch-toggle', node.children.length === 0 ? '' : state.expandedNodes.has(key) ? '▾' : '▸')
-  toggle.type = 'button'
-  toggle.disabled = node.children.length === 0
-  toggle.setAttribute('aria-label', state.expandedNodes.has(key) ? '收起分支' : '展开分支')
-  toggle.addEventListener('click', event => {
-    event.stopPropagation()
-    if (state.expandedNodes.has(key)) state.expandedNodes.delete(key)
-    else state.expandedNodes.add(key)
-    saveState()
-    renderTree()
-  })
-  head.append(toggle)
-  head.append(element('div', 'branch-title', node.title))
-  card.append(head)
-
-  const meta = element('div', 'branch-meta')
-  meta.append(badge(node.status))
-  if (node.aggregate.attentionCount > 0) meta.append(element('span', 'attention-count', `${node.aggregate.attentionCount} 项关注`))
-  if (node.aggregate.total > 1) meta.append(element('span', '', `${node.aggregate.total} 个会话`))
-  card.append(meta)
-
-  card.addEventListener('click', () => selectNode(node))
-  card.addEventListener('keydown', event => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault()
-      selectNode(node)
+let activeRootKey = null
+let roots = []
+let detailRequest = 0
+let historyLimit = 30
+const historySearch = document.querySelector('#history-search')
+historySearch.addEventListener('input', () => { historyLimit = 30; renderHistory() })
+document.querySelector('#history-more').addEventListener('click', () => { historyLimit += 30; renderHistory() })
+function renderHistory() {
+  document.querySelector('#history-browser').hidden = state.filter === 'attention'
+  if (state.filter === 'attention' || !state.snapshot) return
+  const rows = []
+  for (const platform of state.snapshot.platforms) {
+    const walk = (node, root) => {
+      rows.push({ node, root, label: platform.label })
+      node.children.forEach(child => walk(child, root))
     }
-  })
-  lane.append(card)
-
-  const chain = element('div', 'branch-chain')
-  const flow = Array.isArray(node.flow) ? node.flow : []
-  for (const step of flow) chain.append(renderFlowChip(step, node))
-  // Platforms with a thin step list still answer the two questions that matter.
-  const hasUser = flow.some(step => step.mine === true)
-  const hasReply = flow.some(step => step.kind === 'message' || step.kind === 'assistant' || step.kind === 'task')
-  const userText = node.summary?.user?.text
-  const assistantText = node.summary?.assistant?.text
-  if (!hasUser && typeof userText === 'string' && userText !== '') {
-    chain.append(renderFlowChip({ kind: 'user', label: '你说', detail: userText, mine: true, status: 'idle' }, node))
+    platform.sessions.forEach(root => walk(root, root))
   }
-  if (!hasReply && typeof assistantText === 'string' && assistantText !== '') {
-    chain.append(renderFlowChip({ kind: 'assistant', label: 'AI', detail: assistantText, status: 'idle' }, node))
-  }
-  if (node.children.length > 0 && state.expandedNodes.has(key)) {
-    for (const entry of flattenBranches(node, 1)) chain.append(renderBranchChip(entry))
-  }
-  lane.append(chain)
-  return lane
+  const query = historySearch.value.trim().toLocaleLowerCase()
+  const filtered = rows.filter(({node,label}) => (state.filter !== 'pending' || taskLedger.info(node).pending) && [node.title,label,node.summary?.user?.text,node.summary?.assistant?.text,taskLedger.info(node).note].some(v => String(v || '').toLocaleLowerCase().includes(query)))
+    .sort((a,b) => (b.node.updatedAt || 0) - (a.node.updatedAt || 0))
+  document.querySelector('#history-count').textContent = `找到 ${filtered.length} 个会话 · 本机已读取 ${rows.length} 个 · 按最近更新排序`
+  const list = document.querySelector('#history-list')
+  const scroll = document.querySelector('#history-browser').scrollTop
+  list.replaceChildren(...filtered.slice(0,historyLimit).map(({node,root,label}) => {
+    const button = element('button','history-item' + (state.selectedKey === nodeKey(node) ? ' selected' : ''))
+    button.type = 'button'
+    button.append(element('span','history-title',node.title || '未命名会话'))
+    button.append(element('span','history-meta',`${label} · ${taskLedger.info(node).label} · ${formatTime(node.updatedAt)}${node !== root ? ' · 分支' : ''}`))
+    button.title = node.title || '未命名会话'
+    button.addEventListener('click', () => { activeRootKey = nodeKey(root); selectNode(node) })
+    return button
+  }))
+  document.querySelector('#history-more').hidden = filtered.length <= historyLimit
+  document.querySelector('#history-browser').scrollTop = scroll
 }
+const rootPicker = document.querySelector('#root-picker')
+const branchGraph = new window.BranchTree(tree, selectNode, statusLabels, node => taskLedger.info(node))
+rootPicker.addEventListener('change', () => {
+  activeRootKey = rootPicker.value
+  detailRequest += 1
+  detailView.hidden = true
+  content.classList.remove('has-detail')
+  renderTree()
+})
 
 function renderTree() {
   if (state.snapshot === null) return
-  const scrollTop = content.scrollTop
-  const previous = new Map()
+  const nodes = allNodes()
+  taskLedger.sync(nodes)
+  filterPending.textContent = `待我处理 · ${nodes.filter(node => taskLedger.info(node).pending).length}`
+  const containsPending = node => taskLedger.info(node).pending || node.children.some(containsPending)
+  roots = []
+  const groups = []
   for (const platform of state.snapshot.platforms) {
-    const collect = nodes => {
-      for (const node of nodes) {
-        previous.set(nodeKey(node), node)
-        collect(node.children)
-      }
+    // Filter root conversations, never remove completed children from their tree.
+    const sessions = platform.sessions.filter(node => state.filter === 'all' || (state.filter === 'pending' ? containsPending(node) : node.aggregate.attentionCount > 0 || node.aggregate.running > 0 || containsPending(node)))
+    if (!sessions.length) continue
+    const group = document.createElement('optgroup')
+    group.label = platform.label
+    for (const node of sessions) {
+      roots.push(node)
+      const option = element('option', '', node.title + ' · ' + node.aggregate.total + ' 会话')
+      option.value = nodeKey(node)
+      group.append(option)
     }
-    collect(platform.sessions)
+    groups.push(group)
   }
-  rememberNodes(previous.values())
-
-  tree.replaceChildren()
-  let visiblePlatforms = 0
-  for (const platform of state.snapshot.platforms) {
-    const sessions = platform.sessions.map(visibleNode).filter(Boolean)
-    if (sessions.length === 0) continue
-    visiblePlatforms += 1
-    const section = element('section', 'platform')
-    const header = element('button', 'platform-header')
-    header.type = 'button'
-    const open = state.expandedPlatforms.has(platform.id)
-    header.append(element('span', 'platform-name', platform.label))
-    header.append(element('span', 'platform-counts', `${platform.counts.total} 会话 · ${platform.counts.running} 运行 · ${platform.counts.attention} 关注`))
-    header.addEventListener('click', () => {
-      if (state.expandedPlatforms.has(platform.id)) state.expandedPlatforms.delete(platform.id)
-      else state.expandedPlatforms.add(platform.id)
-      saveState()
-      renderTree()
-    })
-    section.append(header)
-    if (open) {
-      const body = element('div', 'platform-body')
-      for (const node of sessions) body.append(renderLane(node))
-      section.append(body)
-    }
-    tree.append(section)
+  rootPicker.replaceChildren(...groups)
+  if (!roots.some(n => nodeKey(n) === activeRootKey)) {
+    const contains = n => nodeKey(n) === state.selectedKey || n.children.some(contains)
+    activeRootKey = nodeKey(roots.find(contains) || roots[0] || { platform: '', id: '' })
+    detailRequest += 1
+    detailView.hidden = true
+    content.classList.remove('has-detail')
   }
-
-  emptyState.hidden = visiblePlatforms !== 0
-  summaryCount.textContent = `${state.snapshot.counts.total} 会话 · ${state.snapshot.counts.attention} 关注`
-  content.scrollTop = scrollTop
+  rootPicker.value = activeRootKey
+  const root = roots.find(n => nodeKey(n) === activeRootKey)
+  branchGraph.update(root, state.selectedKey)
+  tree.hidden = !root
+  rootPicker.disabled = !root
+  emptyState.hidden = Boolean(root)
+  summaryCount.textContent = state.snapshot.counts.total + ' 会话 · ' + state.snapshot.counts.attention + ' 关注'
+  filterAll.textContent = `历史对话 · ${state.snapshot.counts.total}`
+  renderHistory()
+  updateTaskPanel()
 }
 
 function selectNode(node) {
@@ -255,21 +193,81 @@ function selectNode(node) {
   state.treeScroll = content.scrollTop
   saveState()
   renderTree()
-  treeView.hidden = true
+  treeView.hidden = false
   detailView.hidden = false
+  content.classList.add('has-detail')
   content.scrollTop = 0
   void loadDetail(node)
 }
 
 async function loadDetail(node) {
+  const request = ++detailRequest
   const article = document.querySelector('#detail')
   article.replaceChildren(element('p', 'note', '正在读取会话详情…'))
   try {
     const detail = await window.desktopApi.getDetail(node.platform, node.id)
+    if (request !== detailRequest) return
     renderDetail(detail)
+    mountTaskPanel(node)
+    renderDetailFlow(node, article)
   } catch (error) {
+    if (request !== detailRequest) return
     article.replaceChildren(element('p', 'note', `读取详情失败：${error instanceof Error ? error.message : String(error)}`))
   }
+}
+
+function renderDetailFlow(node, article) {
+  if (!Array.isArray(node.flow) || !node.flow.length) return
+  const section = element('section', 'detail-section')
+  const disclosure = element('details', 'flow-details')
+  disclosure.append(element('summary', '', '执行步骤 · ' + node.flow.length))
+  for (const step of node.flow) disclosure.append(messageCard(step.label || step.kind || '步骤', step.detail || '', step.mine ? 'user' : 'assistant'))
+  section.append(disclosure); article.append(section)
+}
+
+function mountTaskPanel(node) {
+  currentTaskNode = allNodes().find(item => nodeKey(item) === nodeKey(node)) || node
+  const panel = element('section', 'task-panel')
+  panel.id = 'task-panel'
+  panel.dataset.revision = taskLedger.info(currentTaskNode).revision
+  panel.append(element('h3', '', '问题 · 结果 · 我的下一步'))
+  panel.append(element('p', 'task-live-status'), element('p', 'task-live-question'), element('p', 'task-live-result'))
+  const label = element('label', '', '我的下一步（手动填写，自动保存）')
+  label.htmlFor = 'task-note'
+  const note = element('textarea', '')
+  note.id = 'task-note'; note.maxLength = 2000; note.rows = 2
+  note.value = taskLedger.info(currentTaskNode).note
+  note.addEventListener('input', () => {
+    taskLedger.setNote(currentTaskNode, note.value)
+    branchGraph.paintCards(state.selectedKey)
+    panel.querySelector('.task-save-state').textContent = taskLedger.failed ? '保存失败，请保留文字后重试。' : '已保存到本机'
+  })
+  const handle = element('button', 'action-button primary task-handle')
+  handle.type = 'button'
+  handle.addEventListener('click', () => {
+    taskLedger.handle(currentTaskNode, !taskLedger.info(currentTaskNode).handled)
+    renderTree()
+  })
+  const refresh = element('button', 'action-button task-refresh', '有新对话，刷新原文')
+  refresh.type = 'button'
+  refresh.addEventListener('click', () => { if (currentTaskNode) void loadDetail(currentTaskNode) })
+  panel.append(label, note, element('p', 'task-save-state note', '只保存你的事项和处理标记，不修改原对话。'), handle, refresh)
+  document.querySelector('#detail').prepend(panel)
+  updateTaskPanel()
+}
+
+function updateTaskPanel() {
+  const panel = document.querySelector('#task-panel')
+  if (!panel || !currentTaskNode) return
+  currentTaskNode = allNodes().find(n => nodeKey(n) === nodeKey(currentTaskNode)) || currentTaskNode
+  const info = taskLedger.info(currentTaskNode)
+  panel.querySelector('.task-live-status').textContent = `${statusLabels[currentTaskNode.status] || currentTaskNode.status} · ${info.label}`
+  panel.querySelector('.task-live-question').textContent = '问题：' + (currentTaskNode.summary?.user?.text || '暂无可读取的问题原文')
+  panel.querySelector('.task-live-result').textContent = '最近回复：' + (currentTaskNode.summary?.assistant?.text || '暂无可读取的回复')
+  panel.querySelector('#task-note').placeholder = info.next
+  panel.querySelector('.task-handle').textContent = info.handled ? '重新设为待处理' : '标记本次已处理'
+  panel.querySelector('.task-handle').disabled = !['completed','waiting','blocked','failed','interrupted'].includes(currentTaskNode.status)
+  panel.querySelector('.task-refresh').hidden = panel.dataset.revision === info.revision
 }
 
 function messageCard(label, text, kind) {
@@ -355,22 +353,39 @@ function renderDetail(detail) {
   article.append(actions)
   article.append(element('p', 'note', navigation.note ?? ''))
 
-  const events = (detail.events ?? []).filter(event => event.kind === 'message' && !event.noise).slice(-40)
-  if (events.length > 0) {
-    const section = element('section', 'detail-section')
-    section.append(element('h3', '', '最近原文'))
-    const list = element('div', 'events')
-    for (const event of events) {
-      const row = element('div', `event ${event.role ?? ''}${event.id === evidenceId ? ' highlight' : ''}`)
-      row.id = `event-${event.id}`
-      row.append(element('div', 'event-meta', `${event.role === 'user' ? '你' : event.role === 'assistant' ? 'AI' : '记录'} · ${formatTime(event.at)}`))
+
+  const events = (detail.events ?? []).filter(event => event.kind === 'message' && !event.noise)
+  const section = element('section', 'detail-section')
+  const heading = element('h3', '', '历史消息')
+  const more = element('button', 'action-button', '加载更早的消息')
+  more.type = 'button'
+  const list = element('div', 'events')
+  let start = events.length
+  function loadOlder() {
+    const oldHeight = detailView.scrollHeight, oldTop = detailView.scrollTop
+    const end = start
+    start = Math.max(0, start - 40)
+    const fragment = document.createDocumentFragment()
+    for (const event of events.slice(start, end)) {
+      const row = element('div', 'event ' + (event.role || '') + (event.id === evidenceId ? ' highlight' : ''))
+      row.id = 'event-' + event.id
+      row.append(element('div', 'event-meta', (event.role === 'user' ? '你' : event.role === 'assistant' ? 'AI' : '记录') + ' · ' + formatTime(event.at)))
       row.append(element('div', '', event.text))
-      list.append(row)
+      if (event.truncated) row.append(element('p','note','这条消息过长，当前为截取内容。'))
+      fragment.append(row)
     }
-    section.append(list)
-    article.append(section)
-    if (evidenceId) requestAnimationFrame(() => document.querySelector(`#event-${CSS.escape(evidenceId)}`)?.scrollIntoView({ block: 'center' }))
+    list.prepend(fragment)
+    more.hidden = start === 0
+    heading.textContent = '历史消息 · 已显示 ' + (events.length - start) + ' / ' + events.length + ' 条已读取消息'
+    if (end !== events.length) detailView.scrollTop = oldTop + detailView.scrollHeight - oldHeight
   }
+  more.addEventListener('click',loadOlder)
+  section.append(heading, more, list)
+  article.append(section)
+  loadOlder()
+  if (!events.length) section.append(element('p','note','该平台暂未提供可读取的历史消息；可查看上方摘要或跳转原应用。'))
+  if (detail.truncated || detail.session?.truncated) section.append(element('p','note','本机读取器仅返回了部分记录。更早的内容请在原应用中查看。'))
+
 }
 
 function renderService() {
@@ -387,6 +402,11 @@ function renderService() {
 
 function renderWindowState() {
   document.body.classList.toggle('collapsed', !state.window.expanded)
+  document.body.classList.toggle('page-mode', Boolean(state.window.pageMode))
+  const pageButton = document.querySelector('#page-button')
+  pageButton.textContent = state.window.pageMode ? '恢复侧栏' : '展开为页面'
+  pageButton.setAttribute('aria-pressed', String(Boolean(state.window.pageMode)))
+  pinButton.disabled = Boolean(state.window.pageMode)
   pinButton.classList.toggle('active', state.window.pinned)
   pinButton.textContent = state.window.pinned ? '固' : '钉'
   pinButton.title = state.window.pinned ? '取消固定' : '固定展开'
@@ -396,18 +416,25 @@ function setFilter(filter) {
   state.filter = filter
   filterAttention.classList.toggle('active', filter === 'attention')
   filterAll.classList.toggle('active', filter === 'all')
+  filterPending.classList.toggle('active', filter === 'pending')
+  historyLimit = 30
+  historySearch.value = ''
   saveState()
   renderTree()
 }
 
 filterAttention.addEventListener('click', () => setFilter('attention'))
 filterAll.addEventListener('click', () => setFilter('all'))
+filterPending.addEventListener('click', () => setFilter('pending'))
 document.querySelector('#back-button').addEventListener('click', () => {
   treeView.hidden = false
+  detailRequest += 1
   detailView.hidden = true
+  content.classList.remove('has-detail')
   content.scrollTop = state.treeScroll
 })
 document.querySelector('#collapse-button').addEventListener('click', () => window.desktopApi.collapse())
+document.querySelector('#page-button').addEventListener('click', () => window.desktopApi.setPageMode(!state.window.pageMode))
 document.querySelector('#quit-button').addEventListener('click', () => window.desktopApi.quit())
 pinButton.addEventListener('click', () => window.desktopApi.setPinned(!state.window.pinned))
 document.querySelector('#handle').addEventListener('mouseenter', () => window.desktopApi.setExpanded(true))
@@ -415,7 +442,10 @@ document.querySelector('#handle').addEventListener('click', () => window.desktop
 document.querySelector('#panel').addEventListener('mouseenter', () => window.desktopApi.setHovered(true))
 document.querySelector('#panel').addEventListener('mouseleave', () => window.desktopApi.setHovered(false))
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape') window.desktopApi.collapse()
+  if (event.key === 'Escape') {
+    if (state.window.pageMode) window.desktopApi.setPageMode(false)
+    else window.desktopApi.collapse()
+  }
 })
 
 window.desktopApi.onSnapshot(snapshot => {

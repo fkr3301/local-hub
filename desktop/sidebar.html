@@ -20,6 +20,7 @@
           <p id="sync-state">正在连接本机观察服务…</p>
         </div>
         <div class="window-actions">
+          <button id="page-button" class="page-button" type="button" aria-pressed="false">展开为页面</button>
           <button id="pin-button" class="icon-button" type="button" title="固定展开" aria-label="固定展开">钉</button>
           <button id="collapse-button" class="icon-button" type="button" title="收起" aria-label="收起">›</button>
           <button id="quit-button" class="icon-button" type="button" title="退出" aria-label="退出">×</button>
@@ -28,11 +29,20 @@
       <div id="service-banner" class="service-banner" hidden></div>
       <nav class="filters" aria-label="查看范围">
         <button id="filter-attention" class="filter active" type="button">运行与关注</button>
-        <button id="filter-all" class="filter" type="button">全部历史</button>
+        <button id="filter-all" class="filter" type="button">历史对话</button>
+        <button id="filter-pending" class="filter" type="button">待我处理 · 0</button>
         <span id="summary-count" class="summary-count"></span>
       </nav>
       <main id="content">
         <section id="tree-view">
+          <div id="history-browser" hidden>
+            <input id="history-search" type="search" placeholder="搜索历史标题、平台或摘要" aria-label="搜索历史对话">
+            <div id="history-count" class="note" aria-live="polite"></div>
+            <div id="history-list"></div>
+            <button id="history-more" class="action-button" type="button" hidden>显示更多会话</button>
+          </div>
+          <label class="root-label" for="root-picker">当前主会话 <span>完整展示其全部分支</span></label>
+          <select id="root-picker" aria-label="选择主会话"></select>
           <div id="tree" class="tree"></div>
           <div id="empty-state" class="empty-state" hidden>
             <strong>暂时没有可显示的会话</strong>
@@ -40,12 +50,14 @@
           </div>
         </section>
         <section id="detail-view" hidden>
-          <button id="back-button" class="back-button" type="button">← 返回分支树</button>
+          <button id="back-button" class="back-button" type="button">× 关闭详情，保留分支树</button>
           <article id="detail" class="detail"></article>
         </section>
       </main>
     </aside>
   </div>
+  <script src="task-ledger.js"></script>
+  <script src="branch-tree.js"></script>
   <script src="sidebar.js"></script>
 </body>
 </html>

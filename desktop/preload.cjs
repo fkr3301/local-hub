@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('desktopApi', {
   getDetail: (platform, id) => ipcRenderer.invoke('hub:detail', platform, id),
   getWindowState: () => ipcRenderer.invoke('window:state'),
   setExpanded: value => ipcRenderer.send('window:set-expanded', value),
+  setPageMode: value => ipcRenderer.send('window:set-page-mode', value),
   setPinned: value => ipcRenderer.send('window:set-pinned', value),
   collapse: () => ipcRenderer.send('window:collapse'),
   setHovered: value => ipcRenderer.send('window:hover', value),

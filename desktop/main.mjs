@@ -25,6 +25,8 @@ let tray = null
 let activeDisplay = null
 let expanded = false
 let pinned = false
+let pageMode = false
+let sidebarPinned = false
 let hovered = false
 let animationTimer = null
 let quitting = false
@@ -279,11 +281,11 @@ function currentDisplay() {
 function applyBounds(animate = true) {
   if (mainWindow === null || activeDisplay === null) return
   const from = mainWindow.getBounds()
-  const to = getPanelBounds(activeDisplay.workArea, expanded)
+  const to = getPanelBounds(activeDisplay.workArea, expanded, { pageMode })
   if (!animate) {
     if (animationTimer !== null) clearInterval(animationTimer)
     animationTimer = null
-    mainWindow.setBounds(to)
+    applyFinalBounds(to)
     return
   }
   if (animationTimer !== null) clearInterval(animationTimer)
@@ -293,24 +295,58 @@ function applyBounds(animate = true) {
     const progress = Math.min(1, (Date.now() - startedAt) / duration)
     mainWindow?.setBounds(interpolateBounds(from, to, progress))
     if (progress === 1) {
+      applyFinalBounds(to)
       clearInterval(animationTimer)
       animationTimer = null
     }
   }, 16)
 }
 
+function applyFinalBounds(bounds) {
+  if (mainWindow === null) return
+  mainWindow.setBounds(bounds)
+  // Windows can round native window sizes up at fractional display scales.
+  // Keep page mode inside the work area, including its taskbar boundary.
+  if (pageMode && expanded) {
+    const actual = mainWindow.getBounds()
+    const overflowX = Math.max(0, actual.x + actual.width - (bounds.x + bounds.width))
+    const overflowY = Math.max(0, actual.y + actual.height - (bounds.y + bounds.height))
+    if (overflowX || overflowY) mainWindow.setBounds({ ...bounds, width: Math.max(1, bounds.width - overflowX), height: Math.max(1, bounds.height - overflowY) })
+  }
+}
+
 function sendWindowState() {
-  mainWindow?.webContents.send('window:state', { expanded, pinned })
+  mainWindow?.webContents.send('window:state', { expanded, pinned, pageMode })
+}
+
+function setPageMode(value, animate = true) {
+  const next = Boolean(value)
+  if (next === pageMode) return
+  if (next) sidebarPinned = pinned
+  pageMode = next
+  expanded = true
+  pinned = next ? true : sidebarPinned
+  mainWindow?.setAlwaysOnTop(!pageMode, 'screen-saver')
+  mainWindow?.setSkipTaskbar(!pageMode)
+  applyBounds(animate)
+  sendWindowState()
+  updateTrayMenu()
 }
 
 function setExpanded(value, animate = true) {
   expanded = Boolean(value)
-  if (!expanded) pinned = false
+  if (!expanded) {
+    pinned = false
+    pageMode = false
+    mainWindow?.setAlwaysOnTop(true, 'screen-saver')
+    mainWindow?.setSkipTaskbar(true)
+  }
   applyBounds(animate)
   sendWindowState()
 }
 
 function setPinned(value) {
+  if (pageMode) return
   pinned = Boolean(value)
   if (pinned) expanded = true
   applyBounds()
@@ -319,12 +355,13 @@ function setPinned(value) {
 }
 
 function collapseIfIdle() {
-  if (!pinned && !hovered) setExpanded(false)
+  if (!pageMode && !pinned && !hovered) setExpanded(false)
 }
 
 function updateTrayMenu() {
   if (tray === null) return
   tray.setContextMenu(Menu.buildFromTemplate([
+    { label: pageMode ? '恢复侧栏' : '展开为页面', click: () => setPageMode(!pageMode) },
     { label: expanded ? '收起观察台' : '展开观察台', click: () => setExpanded(!expanded) },
     { label: pinned ? '取消固定' : '固定展开', type: 'checkbox', checked: pinned, click: () => setPinned(!pinned) },
     { type: 'separator' },
@@ -344,7 +381,7 @@ function createTray() {
 
 async function createWindow() {
   activeDisplay = currentDisplay()
-  const bounds = getPanelBounds(activeDisplay.workArea, expanded)
+  const bounds = getPanelBounds(activeDisplay.workArea, expanded, { pageMode })
   mainWindow = new BrowserWindow({
     ...bounds,
     frame: false,
@@ -395,13 +432,20 @@ async function createWindow() {
       isolated: Boolean(window.desktopApi) && typeof window.require === 'undefined'
     }))()`)
     const area = activeDisplay.workArea
+    setPageMode(true, false)
+    const pageBounds = mainWindow.getBounds()
+    setPageMode(false, false)
+    const restored = mainWindow.getBounds()
     const result = {
+      bounds: { area, initial, pageBounds, restored },
       ...renderer,
       handleRightEdge: initial.x + 48 === area.x + area.width,
       panelRightEdge: opened.x + opened.width === area.x + area.width,
       aboveTaskbar: initial.y >= area.y && initial.y + initial.height <= area.y + area.height,
       stableWidth: opened.width === initial.width,
       expandable: opened.x < initial.x,
+      pageFillsWorkArea: pageBounds.x === area.x && pageBounds.y === area.y && pageBounds.width === area.width && pageBounds.height === area.height,
+      restoresSidebar: restored.x === opened.x && restored.width === opened.width && !pageMode,
     }
     process.stdout.write(`SMOKE_RESULT:${JSON.stringify(result)}\n`)
     app.quit()
@@ -418,6 +462,7 @@ async function quit() {
 }
 
 function registerIpc() {
+  ipcMain.on('window:set-page-mode', (_event, value) => setPageMode(value))
   ipcMain.on('window:set-expanded', (_event, value) => setExpanded(value))
   ipcMain.on('window:set-pinned', (_event, value) => setPinned(value))
   ipcMain.on('window:collapse', () => setExpanded(false))
@@ -427,7 +472,7 @@ function registerIpc() {
     else collapseIfIdle()
   })
   ipcMain.on('app:quit', () => { void quit() })
-  ipcMain.handle('window:state', () => ({ expanded, pinned }))
+  ipcMain.handle('window:state', () => ({ expanded, pinned, pageMode }))
   ipcMain.handle('hub:snapshot', async () => {
     if (smokeTest) return emptyTree()
     const [tree, flat] = await Promise.all([

@@ -4,6 +4,13 @@ import { displayForPoint, getPanelBounds, interpolateBounds } from '../desktop/w
 
 const workArea = { x: 0, y: 0, width: 1920, height: 1040 }
 
+test('page mode fills work area and restoring returns the original sidebar bounds', () => {
+  const area = { x: -1707, y: 20, width: 1707, height: 1019 }
+  assert.deepEqual(getPanelBounds(area, true, { pageMode: true }), area)
+  assert.deepEqual(getPanelBounds(area, true, { pageMode: false }), getPanelBounds(area, true))
+  assert.deepEqual(getPanelBounds(area, false, { pageMode: true }), getPanelBounds(area, false))
+})
+
 test('collapsed panel keeps its full native width and slides offscreen to expose the handle', () => {
   assert.deepEqual(getPanelBounds(workArea, false), { x: 1872, y: 0, width: 560, height: 1040 })
 })
