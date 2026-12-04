@@ -30,6 +30,13 @@
       this.upgrade = false; this.data.version = 2
       if (changed) this.persist()
     }
+    rebaseline(nodes) {
+      for(const node of nodes){
+        const record=this.data.items[keyOf(node)]
+        if(record){record.rev=fingerprint(node);record.hash=node.contentHash;record.changed=false;record.eligible=false}
+      }
+      this.persist()
+    }
     info(node) {
       const record = this.data.items[keyOf(node)] || {}
       const actionable = ['completed','waiting','blocked','failed','interrupted'].includes(node.status)

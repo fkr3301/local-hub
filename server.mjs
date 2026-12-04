@@ -5,6 +5,7 @@
  * files (or opens SQLite read-only); nothing here writes to another platform.
  */
 import http from 'node:http'
+import { ActivityJournal } from './lib/activity-journal.mjs'
 import { readFile, stat as statFile, readdir, mkdir, writeFile, unlink } from 'node:fs/promises'
 import { watch } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -56,6 +57,13 @@ const DETECT_CANDIDATES = [
 
 /** Open `/api/stream` responses. */
 const streamClients = new Set()
+const activityJournal = await ActivityJournal.open(path.join(process.env.LOCAL_HUB_DATA_DIR || path.join(os.homedir(), '.local-hub'), 'activity.json'))
+let activityError = null
+async function readActivityDetail(row) {
+  const adapter = adapters.find(a=>a.id===row.platform) || customAdapter
+  const detail = await adapter.readSession(row.id)
+  return detail ? observationDetail(detail,row.platform) : null
+}
 const watchers = []
 let refreshTimer = null
 let pendingBuild = null
@@ -84,6 +92,11 @@ async function refreshAndPush() {
   building = true
   try {
     const payload = await listAll()
+    try {
+      const events = await activityJournal.reconcile(payload.sessions,readActivityDetail)
+      activityError = null
+      if(events.length) for(const client of streamClients) client.write('event: activity\ndata: '+JSON.stringify({cursor:events.at(-1).id})+'\n\n')
+    } catch(error) { activityError = '动态记录保存失败：'+error.message }
     const { at: _at, ...rest } = payload
     const signature = JSON.stringify(rest)
     if (signature !== lastSignature) {
@@ -478,6 +491,12 @@ async function handle(request, response) {
   }
   if (route === '/icon.svg') {
     await sendAsset(response, 'icon.svg', 'image/svg+xml')
+    return
+  }
+  if (route === '/api/events') {
+    const after=Number(url.searchParams.get('after') || 0)
+    if(!Number.isSafeInteger(after) || after<0){sendJson(response,400,{error:'invalid cursor'});return}
+    sendJson(response,200,{...activityJournal.page(after,url.searchParams.get('epoch')),error:activityError})
     return
   }
   if (route === '/api/health') {

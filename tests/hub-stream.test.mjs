@@ -65,3 +65,12 @@ test('stops reading when the stream is aborted', async t => {
 
   assert.equal(closed, true)
 })
+
+test('activity frames do not overwrite session snapshots',async()=>{
+ const {server,url}=await serve((_request,response)=>{response.writeHead(200,{'content-type':'text/event-stream'});response.end('event: activity\ndata: {"cursor":4}\n\nevent: sessions\ndata: {"sessions":[]}\n\n')})
+ try{
+  const snapshots=[],activity=[]
+  await consumeHubStream(url,'',{onSnapshot:p=>snapshots.push(p),onActivity:p=>activity.push(p),signal:new AbortController().signal})
+  assert.deepEqual(activity,[{cursor:4}]);assert.deepEqual(snapshots,[{sessions:[]}])
+ }finally{await new Promise(resolve=>server.close(resolve))}
+})

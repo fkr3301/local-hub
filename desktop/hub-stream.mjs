@@ -1,4 +1,4 @@
-export async function consumeHubStream(url, token, { onSnapshot, signal }) {
+export async function consumeHubStream(url, token, { onSnapshot, onActivity = () => {}, signal }) {
   const headers = token === '' ? {} : { authorization: `Bearer ${token}` }
   try {
     const response = await fetch(url, { headers, signal })
@@ -15,7 +15,8 @@ export async function consumeHubStream(url, token, { onSnapshot, signal }) {
         .filter(line => line.startsWith('data:'))
         .map(line => line.slice(5).replace(/^ /u, ''))
         .join('\n')
-      if (data !== '') onSnapshot(JSON.parse(data))
+      const type = frame.split(/\r?\n/u).find(line=>line.startsWith('event:'))?.slice(6).trim() || 'sessions'
+      if (data !== '') { if(type==='sessions')onSnapshot(JSON.parse(data)); else if(type==='activity')onActivity(JSON.parse(data)) }
     }
 
     try {

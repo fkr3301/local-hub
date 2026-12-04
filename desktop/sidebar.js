@@ -517,6 +517,11 @@ window.desktopApi.onWindowState(windowState => {
   renderWindowState()
 })
 
+document.querySelector('#activity-baseline').addEventListener('click',()=>{taskLedger.rebaseline(allNodes());renderTree()})
+new window.ActivityFeed(observationStore, window.desktopApi, event => {
+  const node=allNodes().find(n=>n.platform===event.platform && n.id===event.sessionId)
+  if(node){setFilter('all');activeRootKey=null;selectNode(node)}
+})
 setFilter(state.filter)
 void window.desktopApi.getWindowState().then(windowState => {
   state.window = windowState

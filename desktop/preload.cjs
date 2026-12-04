@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('desktopApi', {
+  getEvents: (after, epoch) => ipcRenderer.invoke('hub:events',after,epoch),
+  onActivity: callback => ipcRenderer.on('hub:activity',(_event,payload)=>callback(payload)),
   getSnapshot: () => ipcRenderer.invoke('hub:snapshot'),
   getDetail: (platform, id) => ipcRenderer.invoke('hub:detail', platform, id),
   getWindowState: () => ipcRenderer.invoke('window:state'),

@@ -36,6 +36,14 @@
       <button id="change-notice" class="action-button" type="button" hidden></button>
       <main id="content">
         <section id="tree-view">
+          <details id="activity-panel">
+            <summary>全局动态 <span id="activity-count"></span></summary>
+            <button id="activity-baseline" class="action-button" type="button" title="清除现有未读与待处理提示，保留手写事项及已处理标记，后续变化仍会提醒">将现有记录设为提醒基线</button>
+            <p id="activity-state" class="note">正在连接动态记录…</p>
+            <button id="activity-new" class="action-button" hidden>查看新消息</button>
+            <div id="activity-list"></div>
+            <button id="activity-more" class="action-button" hidden>显示更早动态</button>
+          </details>
           <div id="history-browser" hidden>
             <input id="history-search" type="search" placeholder="搜索历史标题、平台或摘要" aria-label="搜索历史对话">
             <div id="history-count" class="note" aria-live="polite"></div>
@@ -61,6 +69,7 @@
   <script src="timeline.js"></script>
   <script src="task-ledger.js"></script>
   <script src="branch-tree.js"></script>
+  <script src="activity-feed.js"></script>
   <script src="sidebar.js"></script>
 </body>
 </html>

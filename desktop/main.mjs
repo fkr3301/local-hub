@@ -137,6 +137,7 @@ async function runStream(url, token, controller) {
     try {
       await consumeHubStream(url, token, {
         signal: controller.signal,
+        onActivity: payload => mainWindow?.webContents.send('hub:activity',payload),
         onSnapshot: payload => {
           const sessions = (payload.sessions ?? []).filter(session => knownPlatforms.has(session.platform))
           hub.connected = true
@@ -214,6 +215,13 @@ async function ensureHub() {
         signal: AbortSignal.timeout(1200),
       })
       if (!treeResponse.ok) throw new Error('现有观察服务不支持会话树接口')
+      const eventsResponse = await fetch(existingUrl+'/api/events', {
+        headers: existingToken === '' ? {} : { authorization: 'Bearer '+existingToken },
+        signal: AbortSignal.timeout(1200),
+      })
+      if(!eventsResponse.ok)throw new Error('现有服务不支持动态补齐接口')
+      const eventsPage=await eventsResponse.json()
+      if(!Array.isArray(eventsPage.events) || typeof eventsPage.epoch!=='string')throw new Error('动态接口版本不兼容')
       const tree = await treeResponse.json()
       if (!Array.isArray(tree.platforms)) throw new Error('现有观察服务返回的会话树格式无效')
       hub = { ...hub, url: existingUrl, token: existingToken, owned: false, connected: true, error: null }
@@ -236,6 +244,7 @@ async function ensureHub() {
       LOCAL_HUB_PORT: String(port),
       LOCAL_HUB_TOKEN: token,
       LOCAL_HUB_SOURCES: path.join(app.getPath('userData'), 'sources.json'),
+      LOCAL_HUB_DATA_DIR: path.join(app.getPath('userData'), 'activity'),
       NODE_NO_WARNINGS: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
@@ -480,6 +489,10 @@ function registerIpc() {
       requestJson('/api/sessions?nocustom=1').catch(() => ({ sessions: [] })),
     ])
     return attachFlow(tree, flat.sessions)
+  })
+  ipcMain.handle('hub:events', async (_event, after, epoch) => {
+    if(smokeTest)return {events:[],cursor:0,epoch:'smoke',hasMore:false}
+    return requestJson(`/api/events?after=${encodeURIComponent(after || 0)}&epoch=${encodeURIComponent(epoch || '')}`)
   })
   ipcMain.handle('hub:detail', async (_event, platform, id) => {
     if (smokeTest) return { session: { platform, id, title: id, status: 'completed', summary: { user: null, assistant: null }, attention: null }, events: [], observation: {}, navigation: { url: null, label: '复制定位信息', note: '演示模式' } }

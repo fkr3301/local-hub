@@ -60,3 +60,10 @@ test('v1 upgrade baselines missing history while preserving existing pending and
   assert.equal(ledger.info(b).pending,true)
   assert.equal(ledger.data.items['x:b'].changed,true)
 })
+
+test('explicit baseline clears current alerts and retains notes and acknowledgements',()=>{
+ const {Ledger,storage}=setup(),ledger=new Ledger(storage),node={platform:'x',id:'one',status:'completed',contentHash:'a'}
+ ledger.sync([node]);ledger.setNote(node,'keep');ledger.handle(node,true);ledger.rebaseline([node])
+ assert.equal(ledger.info(node).handled,true);assert.equal(ledger.info(node).note,'keep');assert.equal(ledger.info(node).pending,false)
+ node.contentHash='b';ledger.sync([node]);assert.equal(ledger.info(node).pending,true)
+})
