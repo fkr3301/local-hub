@@ -1,3 +1,5 @@
+void (async () => {
+const observationStore = await window.ObservationStore.open()
 const storageKey = 'work-observation-sidebar-v1'
 const statusLabels = {
   running: '运行中',
@@ -13,7 +15,7 @@ const statusLabels = {
 }
 
 const saved = (() => {
-  try { return JSON.parse(localStorage.getItem(storageKey) ?? '{}') } catch { return {} }
+  try { return JSON.parse(observationStore.getItem(storageKey) ?? '{}') } catch { return {} }
 })()
 
 const state = {
@@ -40,7 +42,7 @@ const filterAttention = document.querySelector('#filter-attention')
 const filterAll = document.querySelector('#filter-all')
 const pinButton = document.querySelector('#pin-button')
 const filterPending = document.querySelector('#filter-pending')
-const taskLedger = new window.TaskLedger(localStorage)
+const taskLedger = new window.TaskLedger(observationStore)
 let currentTaskNode = null
 function allNodes() {
   const nodes = []
@@ -50,7 +52,7 @@ function allNodes() {
 }
 
 function saveState() {
-  localStorage.setItem(storageKey, JSON.stringify({
+  observationStore.setItem(storageKey, JSON.stringify({
     filter: state.filter,
     historyVersion: 1,
     selectedKey: state.selectedKey,
@@ -130,6 +132,7 @@ function renderHistory() {
     button.append(element('span','history-title',node.title || '未命名会话'))
     button.append(element('span','history-meta',`${label} · ${taskLedger.info(node).label} · ${formatTime(node.updatedAt)}${node !== root ? ' · 分支' : ''}`))
     button.title = node.title || '未命名会话'
+    if (node.orphanReason) button.append(element('span','history-meta','孤儿会话 · 原父节点：' + (node.originalParentKey || '未知')))
     button.addEventListener('click', () => { activeRootKey = nodeKey(root); selectNode(node) })
     return button
   }))
@@ -159,14 +162,17 @@ function renderTree() {
     const sessions = platform.sessions.filter(node => state.filter === 'all' || (state.filter === 'pending' ? containsPending(node) : node.aggregate.attentionCount > 0 || node.aggregate.running > 0 || containsPending(node)))
     if (!sessions.length) continue
     const group = document.createElement('optgroup')
+    const orphans = document.createElement('optgroup')
+    orphans.label = platform.label + ' · 孤儿会话（父会话缺失或关系异常）'
     group.label = platform.label
     for (const node of sessions) {
       roots.push(node)
       const option = element('option', '', node.title + ' · ' + node.aggregate.total + ' 会话')
       option.value = nodeKey(node)
-      group.append(option)
+      if (node.orphanReason) { option.textContent = '⚠ ' + option.textContent; orphans.append(option) } else group.append(option)
     }
-    groups.push(group)
+    if (group.children.length) groups.push(group)
+    if (orphans.children.length) groups.push(orphans)
   }
   rootPicker.replaceChildren(...groups)
   if (!roots.some(n => nodeKey(n) === activeRootKey)) {
@@ -186,9 +192,19 @@ function renderTree() {
   filterAll.textContent = `历史对话 · ${state.snapshot.counts.total}`
   renderHistory()
   updateTaskPanel()
+  const changed = nodes.filter(n => taskLedger.data.items[nodeKey(n)]?.changed)
+  document.querySelector('#change-notice').textContent = changed.length ? '对话内容有更新 · ' + changed.length + '（点击查看）' : ''
+  document.querySelector('#change-notice').hidden = !changed.length
 }
 
+document.querySelector('#change-notice').addEventListener('click',()=>{
+  const node = allNodes().find(n=>taskLedger.data.items[nodeKey(n)]?.changed)
+  if(node){setFilter('all');activeRootKey=null;selectNode(node)}
+})
+window.addEventListener('observation-storage-error',()=>{serviceBanner.hidden=false;serviceBanner.textContent='IndexedDB 保存失败，当前修改尚未落盘，请保留输入并重试。'})
 function selectNode(node) {
+  const record = taskLedger.data.items[nodeKey(node)]
+  if(record){record.changed=false;taskLedger.persist()}
   state.selectedKey = nodeKey(node)
   state.treeScroll = content.scrollTop
   saveState()
@@ -208,12 +224,49 @@ async function loadDetail(node) {
     const detail = await window.desktopApi.getDetail(node.platform, node.id)
     if (request !== detailRequest) return
     renderDetail(detail)
+    renderTimeline(detail)
     mountTaskPanel(node)
     renderDetailFlow(node, article)
   } catch (error) {
     if (request !== detailRequest) return
     article.replaceChildren(element('p', 'note', `读取详情失败：${error instanceof Error ? error.message : String(error)}`))
   }
+}
+
+function renderTimeline(detail) {
+  const session = detail.session || {}
+  const key = 'timeline:' + session.platform + ':' + session.id
+  const old = JSON.parse(observationStore.getItem(key) || '[]')
+  const map = new Map((detail.truncated ? old : []).map(e => [e.id,e]))
+  for (const event of detail.events || []) if (event.kind === 'message' && !event.noise && !event.synthetic) map.set(event.id,event)
+  const events = [...map.values()].sort((a,b) => Number.isFinite(a.ordinal) && Number.isFinite(b.ordinal) ? a.ordinal - b.ordinal : 0)
+  observationStore.setItem(key,JSON.stringify(events)).catch(() => {})
+  const section = element('section','detail-section timeline')
+  section.append(element('h3','','问答时间线'))
+  section.append(element('p','note','按已读取的原始消息顺序配对；记录不完整时不会补造问题或结果。'))
+  const turns = window.questionTimeline(events)
+  let shown = 0
+  const list = element('div','timeline-list'), more = element('button','action-button','展开更早的问答')
+  more.type = 'button'
+  const load = () => {
+    const from = Math.max(0,turns.length-shown-20), to = turns.length-shown
+    const fragment = document.createDocumentFragment()
+    for (const turn of turns.slice(from,to)) {
+      const row = element('details','timeline-turn')
+      row.append(element('summary','',formatTime(turn.at) + ' · ' + (turn.question || '缺少前置问题').slice(0,90)))
+      row.append(messageCard('问题',turn.question || '此片段未提供前置问题','user'))
+      if (!turn.answers.length) row.append(element('p','note','尚未读取到回复'))
+      for (const answer of turn.answers) row.append(messageCard('回复',answer.text,'assistant'))
+      const raw = element('details','raw-record')
+      raw.append(element('summary','','原始数据（排查用）'))
+      raw.addEventListener('toggle',()=>{if(raw.open && raw.children.length===1)raw.append(element('pre','',JSON.stringify({question:turn.questionRaw ?? null,answers:turn.answers.map(e=>e.raw ?? { unavailable:true })},null,2)))})
+      row.append(raw);fragment.append(row)
+    }
+    list.prepend(fragment);shown+=to-from;more.hidden=shown>=turns.length
+  }
+  more.addEventListener('click',load);section.append(more,list);load()
+  if(!turns.length)section.append(element('p','note','该来源没有提供问答正文。'))
+  document.querySelector('#detail').prepend(section)
 }
 
 function renderDetailFlow(node, article) {
@@ -237,10 +290,11 @@ function mountTaskPanel(node) {
   const note = element('textarea', '')
   note.id = 'task-note'; note.maxLength = 2000; note.rows = 2
   note.value = taskLedger.info(currentTaskNode).note
-  note.addEventListener('input', () => {
+  note.addEventListener('input', async () => {
     taskLedger.setNote(currentTaskNode, note.value)
     branchGraph.paintCards(state.selectedKey)
-    panel.querySelector('.task-save-state').textContent = taskLedger.failed ? '保存失败，请保留文字后重试。' : '已保存到本机'
+    try { await observationStore.flush() } catch {}
+    panel.querySelector('.task-save-state').textContent = taskLedger.failed || observationStore.failed ? '保存失败，请保留文字后重试。' : '已保存到本机'
   })
   const handle = element('button', 'action-button primary task-handle')
   handle.type = 'button'
@@ -287,6 +341,8 @@ function renderDetail(detail) {
   sub.append(document.createTextNode(` ${session.platform ?? ''} · 更新于 ${formatTime(session.updatedAt)}`))
   article.append(sub)
 
+  const detailNode = allNodes().find(n => nodeKey(n) === nodeKey(detail.session || {}))
+  if (detailNode?.orphanReason) article.append(element('p','note','孤儿会话：原父节点 ' + detailNode.originalParentKey))
   const summary = session.summary ?? {}
   if (summary.user?.text) {
     const section = element('section', 'detail-section')
@@ -470,3 +526,5 @@ void window.desktopApi.getSnapshot().then(snapshot => {
   state.snapshot = snapshot
   renderTree()
 })
+
+})().catch(error => { const banner = document.querySelector("#service-banner"); banner.hidden = false; banner.textContent = "本机存储加载失败，请重试：" + error.message })

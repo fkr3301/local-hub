@@ -24,8 +24,8 @@
     "desktop": "electron .",
     "desktop:smoke": "electron . --smoke-test",
     "dist:win": "electron-builder --win nsis --x64",
-    "check": "node --check server.mjs && node --check adapters/codex.mjs && node --check adapters/qoder.mjs && node --check adapters/workbuddy.mjs && node --check adapters/dsh.mjs && node --check adapters/custom.mjs && node --check lib/attention.mjs && node --check lib/observation.mjs && node --check lib/dsh-transcript.mjs && node --check lib/observation-tree.mjs && node --check desktop/main.mjs && node --check desktop/window-layout.mjs && node --check desktop/hub-stream.mjs && node --check desktop/preload.cjs && node --check desktop/sidebar.js && node --check desktop/branch-tree.js && node --check desktop/task-ledger.js",
-    "test": "node --test tests/observation.test.mjs tests/observation-tree.test.mjs tests/desktop-layout.test.mjs tests/hub-stream.test.mjs tests/server.test.mjs tests/task-ledger.test.mjs",
+    "check": "node --check server.mjs && node --check adapters/codex.mjs && node --check adapters/qoder.mjs && node --check adapters/workbuddy.mjs && node --check adapters/dsh.mjs && node --check adapters/custom.mjs && node --check lib/attention.mjs && node --check lib/observation.mjs && node --check lib/dsh-transcript.mjs && node --check lib/observation-tree.mjs && node --check desktop/main.mjs && node --check desktop/window-layout.mjs && node --check desktop/hub-stream.mjs && node --check desktop/preload.cjs && node --check desktop/sidebar.js && node --check desktop/branch-tree.js && node --check desktop/task-ledger.js && node --check desktop/storage.js && node --check desktop/timeline.js",
+    "test": "node --test tests/observation.test.mjs tests/observation-tree.test.mjs tests/desktop-layout.test.mjs tests/hub-stream.test.mjs tests/server.test.mjs tests/task-ledger.test.mjs tests/architecture.test.mjs",
     "test:desktop": "node --test tests/desktop-smoke.test.mjs"
   },
   "files": [

@@ -1,3 +1,4 @@
+import { createHash as transcriptDigest } from 'node:crypto'
 /**
  * Codex adapter — read-only.
  *
@@ -293,6 +294,7 @@ async function parseRollout(file) {
     turnId: null,
     lastTurnStart: null,
   }
+  value.transcriptHash = transcriptDigest('sha256').update(text).digest('hex')
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue
     let record
@@ -337,7 +339,7 @@ async function parseRollout(file) {
     const described = describe(record)
     value.last = described
     const ordinal = record.ordinal ?? value.total - 1
-    const event = { ordinal, id: `codex-${ordinal}`, turnId: value.turnId, ...described }
+    const event = { raw: record, ordinal, id: `codex-${ordinal}`, turnId: value.turnId, ...described }
     value.events.push(event)
     if (event.kind === 'message' && !event.noise) {
       value.recentMessages.push(event)
@@ -452,6 +454,7 @@ function toSession(threadId, catalogRow, parsed, file, now, activeAt) {
     lastActivity: parsed?.last ?? null,
     flow: flowOf(parsed),
     summary: summaryOf(parsed?.recentMessages ?? []),
+    transcriptHash: parsed?.transcriptHash,
     source: { mode: 'transcript', readable: parsed !== null, observedAt: now },
     attention: codexAttention(parsed, status === 'running', now),
     transcript: file === undefined ? null : path.basename(file),

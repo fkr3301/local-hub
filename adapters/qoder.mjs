@@ -1,3 +1,4 @@
+import { createHash as transcriptDigest } from 'node:crypto'
 /**
  * Qoder adapter — read-only.
  *
@@ -103,6 +104,7 @@ async function parseTranscript(file) {
     total: 0,
     recentMessages: [],
   }
+  value.transcriptHash = transcriptDigest('sha256').update(text).digest('hex')
   for (const line of text.split('\n')) {
     if (line.trim() === '') continue
     let record
@@ -126,7 +128,7 @@ async function parseTranscript(file) {
       value.replies += 1
       value.tools += toolCount(record.message)
     }
-    const described = { id: `qoder-${value.total}`, ...describe(record) }
+    const described = { raw: record, id: `qoder-${value.total}`, ...describe(record) }
     if (described.kind === 'message') { value.recentMessages.push(described); if (value.recentMessages.length > 8) value.recentMessages.shift() }
     value.last = described
     value.events.push(described)
@@ -302,6 +304,7 @@ export const qoderAdapter = {
         lastActivity: parsed.last,
         flow: flowOf(planItems, parsed),
         summary: summaryOf(parsed.recentMessages),
+          transcriptHash: parsed.transcriptHash,
         attention: qoderAttention(planItems, parsed.mtimeMs, now),
         transcript: path.basename(entry.file),
       })
@@ -352,6 +355,7 @@ export const qoderAdapter = {
         },
         lastActivity: parsed.last,
         summary: summaryOf(parsed.recentMessages),
+          transcriptHash: parsed.transcriptHash,
         attention: qoderAttention(planItems, parsed.mtimeMs, now),
       },
       events: [...new Map([...parsed.recentMessages, ...parsed.events].map(event => [event.id, event])).values()].sort((a,b) => Number(a.id.split('-').pop())-Number(b.id.split('-').pop())),

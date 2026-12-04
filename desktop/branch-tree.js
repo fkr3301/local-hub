@@ -4,21 +4,20 @@
   const W = 300, H = 252, DX = 374, DY = 286
   const keyOf = n => `${n.platform}:${n.id}`
   function layout(root) {
-    const nodes = [], edges = [], seen = new Set()
-    let leaf = 0, maxDepth = 0
-    function walk(node, depth) {
-      const key = keyOf(node)
-      if (seen.has(key)) return null
+    const nodes=[], edges=[], seen=new Set(), stack=[{node:root,depth:0,parent:null}], order=[]
+    let maxDepth=0, leaf=0
+    while(stack.length){
+      const entry=stack.pop(), key=keyOf(entry.node)
+      if(seen.has(key))continue
       seen.add(key)
-      const item = { node, key, x: 30 + depth * DX, y: 0 }
-      nodes.push(item); maxDepth = Math.max(maxDepth, depth)
-      const children = (node.children || []).map(n => walk(n, depth + 1)).filter(Boolean)
-      item.y = children.length ? (children[0].y + children.at(-1).y) / 2 : 30 + leaf++ * DY
-      children.forEach(child => edges.push({ from: item, to: child }))
-      return item
+      const item={node:entry.node,key,x:30+entry.depth*DX,y:0,children:[]}
+      nodes.push(item);order.push(item);maxDepth=Math.max(maxDepth,entry.depth)
+      if(entry.parent){entry.parent.children.push(item);edges.push({from:entry.parent,to:item})}
+      for(const child of [...(entry.node.children||[])].reverse())stack.push({node:child,depth:entry.depth+1,parent:item})
     }
-    walk(root, 0)
-    return { nodes, edges, width: 60 + maxDepth * DX + W, height: 60 + Math.max(0, leaf - 1) * DY + H }
+    for(const item of nodes)if(!item.children.length)item.y=30+leaf++*DY
+    for(const item of order.reverse())if(item.children.length)item.y=(item.children[0].y+item.children.at(-1).y)/2
+    return {nodes,edges,width:60+maxDepth*DX+W,height:60+Math.max(0,leaf-1)*DY+H}
   }
   const el = (tag, cls, text) => {
     const n = document.createElement(tag); n.className = cls
@@ -43,7 +42,8 @@
       button('−', '缩小分支树', () => this.zoom(1 / 1.2))
       this.zoomLabel = el('span', 'bt-zoom', '100%'); controls.append(this.zoomLabel)
       button('+', '放大分支树', () => this.zoom(1.2))
-      button('查看全树', '缩放到整棵分支树', () => { this.fitMode = true; this.fit() })
+      button('查看全树', '缩放到整棵分支树', () => { this.fitMode = true; this.fitAll = true; this.fit() })
+      button('易读布局', '恢复易读的节点布局', () => { this.fitMode = true; this.fitAll = false; this.fit() })
       button('1:1', '按原始大小阅读节点', () => this.zoom(1 / this.scale))
       this.toolbar.append(this.count, controls)
       this.viewport = el('div', 'bt-viewport'); this.viewport.tabIndex = 0
@@ -103,7 +103,7 @@
         this.paintCards(selected)
       }
       this.count.textContent = `${model.nodes.length} 个会话 · ${model.edges.length} 条分支`
-      if (changedRoot) this.fitMode = true
+      if (changedRoot) { this.fitMode = true; this.fitAll = false }
       if (this.fitMode) this.fit(); else this.draw()
     }
     paintCards(selected) {
@@ -131,8 +131,9 @@
     fit() {
       if (!this.model || this.viewport.clientWidth === 0 || this.viewport.clientHeight === 0) return
       this.scale = Math.min(1, (this.viewport.clientWidth - 38) / this.model.width, (this.viewport.clientHeight - 38) / this.model.height)
-      this.x = (this.viewport.clientWidth - this.model.width * this.scale) / 2
-      this.y = (this.viewport.clientHeight - this.model.height * this.scale) / 2
+      if (!this.fitAll) this.scale = Math.max(.65, this.scale)
+      this.x = this.fitAll ? (this.viewport.clientWidth - this.model.width * this.scale) / 2 : Math.max(20, (this.viewport.clientWidth - this.model.width * this.scale) / 2)
+      this.y = this.fitAll ? (this.viewport.clientHeight - this.model.height * this.scale) / 2 : this.viewport.clientHeight / 2 - (this.model.nodes[0].y + H / 2) * this.scale
       this.draw()
     }
     zoom(factor, x = this.viewport.clientWidth / 2, y = this.viewport.clientHeight / 2) {
@@ -143,6 +144,10 @@
     center(item) { this.fitMode = false; this.x = this.viewport.clientWidth / 2 - (item.x + W / 2) * this.scale; this.y = this.viewport.clientHeight / 2 - (item.y + H / 2) * this.scale; this.draw() }
     draw() {
       this.world.style.transform = `translate(${this.x}px,${this.y}px) scale(${this.scale})`
+      for(const card of this.cards.children){
+        const left=Number.parseFloat(card.style.left)*this.scale+this.x, top=Number.parseFloat(card.style.top)*this.scale+this.y
+        card.hidden=left+W*this.scale < -150 || top+H*this.scale < -150 || left > this.viewport.clientWidth+150 || top > this.viewport.clientHeight+150
+      }
       this.zoomLabel.textContent = `${Math.round(this.scale * 100)}%`
       const view = this.map.querySelector('.bt-mini-view')
       if (view) for (const [k, v] of Object.entries({ x: -this.x / this.scale, y: -this.y / this.scale, width: this.viewport.clientWidth / this.scale, height: this.viewport.clientHeight / this.scale })) view.setAttribute(k, v)

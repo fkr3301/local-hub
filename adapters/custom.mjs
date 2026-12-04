@@ -11,6 +11,7 @@
  */
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { attentionOf } from '../lib/attention.mjs'
 
@@ -108,7 +109,7 @@ function contentText(value) {
 
 /** Normalise one arbitrary record into { at, role, text }. */
 function normalizeEvent(record) {
-  if (record === null || typeof record !== 'object') return { at: null, role: 'event', text: clip(record) }
+  if (record === null || typeof record !== 'object') return { raw: record, at: null, role: 'event', text: clip(record) }
   const rawTime = record.time ?? record.timestamp ?? record.ts ?? record.at ?? record.created_at ?? record.createdAt
   const at = typeof rawTime === 'number'
     ? (rawTime < 1e12 ? rawTime * 1000 : rawTime)
@@ -120,7 +121,7 @@ function normalizeEvent(record) {
     contentText(record.text ?? record.content ?? record.message ?? record.delta ?? record.output) ||
     (typeof record.message === 'string' ? record.message : '') ||
     clip(JSON.stringify(record), 180)
-  return { at: Number.isFinite(at) ? at : null, role, text: clip(text) }
+  return { raw: record, at: Number.isFinite(at) ? at : null, role, text }
 }
 
 /** Parse one JSONL transcript. */
@@ -181,7 +182,7 @@ function customAttention(events, mtimeMs, now) {
 /** Build chips for the newest interesting events. */
 function flowOf(events) {
   return events.slice(-5).map((event) => ({
-    kind: event.role,
+    kind: ['user','assistant'].includes(event.role) ? 'message' : event.role,
     label: clip(event.role, 18),
     detail: event.text,
     status: /error|failed/iu.test(event.text ?? '') ? 'failed' : 'idle',
@@ -216,6 +217,7 @@ function toSession(source, file, parsed, now) {
     flow: flowOf(parsed.events),
     attention: customAttention(parsed.events, parsed.mtimeMs, now),
     transcript: file,
+    transcriptHash: createHash('sha256').update(JSON.stringify(parsed.events)).digest('hex'),
   }
 }
 
@@ -310,11 +312,16 @@ export const customAdapter = {
     const now = Date.now()
     return {
       session: toSession(source, file, parsed, now),
-      events: parsed.events.slice(-MAX_EVENTS).map((event) => ({
+      events: parsed.events.slice(-MAX_EVENTS).map((event, index) => ({
+        id: `custom-${Math.max(0, parsed.events.length - MAX_EVENTS) + index}`,
+        ordinal: Math.max(0, parsed.events.length - MAX_EVENTS) + index,
+        raw: event.raw,
+        role: event.role,
         at: event.at,
-        kind: event.role,
+        kind: ['user','assistant'].includes(event.role) ? 'message' : event.role,
         text: event.text,
       })),
+      truncated: parsed.events.length > MAX_EVENTS,
       transcriptPath: file,
       note: '来自你添加的本地来源（只读解析）',
     }

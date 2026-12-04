@@ -321,3 +321,4 @@ body.page-mode .topbar { align-items:center; }
 .flow-details .message-card { margin:7px 0; }
 @media(min-width:900px) { #content.has-detail { flex-direction:row; } #content.has-detail #tree-view { flex:1; } #content.has-detail #detail-view { flex:0 0 330px; border-top:0; border-left:1px solid var(--line); } }
 @media(max-height:650px) { #content.has-detail #tree-view { flex-basis:60%; } .bt-minimap { width:88px; } .bt-minimap svg { height:42px; } .bt-hint { display:none; } }
+.timeline-turn { padding:10px; border-left:2px solid var(--blue); margin:10px 0; background:#f7f9fc; } .timeline-turn summary { cursor:pointer; overflow-wrap:anywhere; } .timeline-turn .message-card { margin-top:8px; } .raw-record pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:250px; overflow:auto; font-size:11px; }

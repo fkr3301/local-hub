@@ -37,6 +37,7 @@ test('a current abort is interrupted, and human messages survive a long tool tai
   assert.equal(detail.session.status,'interrupted')
   assert.equal(detail.session.summary.user.text,'请检查这个问题')
   assert.ok(detail.events.some(e=>e.text==='已检查\n第二行'))
+  assert.deepEqual(detail.events.find(e=>e.text==='已检查\n第二行').raw, msg('assistant','已检查\n第二行'))
   assert.ok(detail.observation.evidenceId)
 })
 
@@ -75,6 +76,7 @@ test('DSH reads all independent frames, retains source IDs and excludes reasonin
   const data=await readDshTranscript(log)
   assert.equal(data.events.length,2)
   assert.equal(data.events[1].id,'dsh-2')
+  assert.deepEqual(data.events[1].raw, records[3])
   assert.equal(data.events[1].text,'回复\n保留换行')
   assert.equal(data.summary.user.text,'用户正文')
 })

@@ -301,6 +301,7 @@ export const workbuddyAdapter = {
         attention: workbuddyAttention(row, Date.now()),
       },
       events,
+      raw: { session: row, usage: use, automationRuns: mine },
       note: 'WorkBuddy 的会话内容存在它自己的数据库里，这里只读取会话元数据、用量与自动化运行记录，不解析对话正文。',
     }
   },

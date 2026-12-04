@@ -388,7 +388,14 @@ export const dshAdapter = {
       .sort((left, right) => right[1].mtimeMs - left[1].mtimeMs)
       .slice(0, MAX_HISTORY)
       .map(([id, file]) => diskRow(id, file, now))
-    return [...rows, ...history]
+    const combined = [...rows, ...history]
+    for (const row of combined) {
+      const log = disk.get(row.id)
+      if (!log) continue
+      const transcript = await readDshTranscript(log.file).catch(() => null)
+      if (transcript) { row.summary = transcript.summary; row.transcriptHash = transcript.contentHash }
+    }
+    return combined
   },
 
   /** One DSH session: team tasks, agents, and the latest assistant text. */
@@ -449,6 +456,7 @@ export const dshAdapter = {
     }
     return {
       session: fromRoot(root, disk, typeof snapshot?.at === 'number' ? snapshot.at : now, now),
+      raw: root,
       events,
       truncated: transcript?.truncated ?? false,
       transcriptPath: log?.file ?? null,

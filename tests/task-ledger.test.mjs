@@ -46,3 +46,17 @@ test('storage failures are reported without crashing observation', () => {
   ledger.sync([{ platform: 'test', id: 'one', status: 'completed' }])
   assert.equal(ledger.failed, true)
 })
+
+test('v1 upgrade baselines missing history while preserving existing pending and notes', () => {
+  const { Ledger, storage } = setup()
+  storage.setItem('work-observation-review-v1', JSON.stringify({version:1,initialized:true,items:{'x:a':{eligible:true,handled:false,note:'keep'}}}))
+  const ledger = new Ledger(storage)
+  const a={platform:'x',id:'a',status:'completed',contentHash:'one'}, b={...a,id:'b'}
+  ledger.sync([a,b])
+  assert.equal(ledger.info(a).pending,true)
+  assert.equal(ledger.info(b).pending,false)
+  assert.equal(ledger.info(a).note,'keep')
+  b.contentHash='two';ledger.sync([a,b])
+  assert.equal(ledger.info(b).pending,true)
+  assert.equal(ledger.data.items['x:b'].changed,true)
+})
