@@ -24,6 +24,7 @@ const state = {
   window: { expanded: false, pinned: false },
   filter: saved.historyVersion === 1 && saved.filter === 'attention' ? 'attention' : 'all',
   selectedKey: saved.selectedKey ?? null,
+  focusPlatform: null,
   expandedPlatforms: new Set(saved.expandedPlatforms ?? ['codex', 'dsh', 'qoder', 'workbuddy']),
   expandedNodes: new Set(saved.expandedNodes ?? []),
   knownNodes: new Set(),
@@ -110,10 +111,11 @@ const historySearch = document.querySelector('#history-search')
 historySearch.addEventListener('input', () => { historyLimit = 30; renderHistory() })
 document.querySelector('#history-more').addEventListener('click', () => { historyLimit += 30; renderHistory() })
 function renderHistory() {
-  document.querySelector('#history-browser').hidden = state.filter === 'attention'
-  if (state.filter === 'attention' || !state.snapshot) return
+  document.querySelector('#history-browser').hidden = state.filter === 'attention' && !state.focusPlatform
+  if ((state.filter === 'attention' && !state.focusPlatform) || !state.snapshot) return
   const rows = []
   for (const platform of state.snapshot.platforms) {
+    if(state.focusPlatform && platform.id!==state.focusPlatform)continue
     const walk = (node, root) => {
       rows.push({ node, root, label: platform.label })
       node.children.forEach(child => walk(child, root))
@@ -149,6 +151,43 @@ rootPicker.addEventListener('change', () => {
   renderTree()
 })
 
+function openWorkbench(platform) {
+  state.focusPlatform=platform.id;activeRootKey=null;historyLimit=30;historySearch.value=''
+  detailRequest++;detailView.hidden=true;content.classList.remove('has-detail')
+  window.desktopApi.setPageMode(true)
+  renderTree();content.scrollTop=0
+}
+document.querySelector('#workbench-back').addEventListener('click',()=>{setFilter('attention');content.scrollTop=0})
+function renderWorkbenches(nodes) {
+  const overview=state.filter==='attention' && !state.focusPlatform
+  document.querySelector('#workbench-overview').hidden=!overview
+  document.querySelector('#workbench-detail').hidden=overview
+  document.querySelector('#workbench-heading').hidden=!state.focusPlatform
+  const focused=state.snapshot.platforms.find(p=>p.id===state.focusPlatform)
+  document.querySelector('#workbench-title').textContent=focused ? focused.label+' 工作台' : ''
+  if(!overview)return
+  detailView.hidden=true;content.classList.remove('has-detail')
+  const cards=state.snapshot.platforms.map(platform=>{
+    const own=nodes.filter(n=>n.platform===platform.id)
+    const running=own.filter(n=>n.status==='running').length, pending=own.filter(n=>taskLedger.info(n).pending).length
+    const attention=own.filter(n=>n.attention).length
+    const card=element('button','workbench-card');card.type='button';card.dataset.platform=platform.id
+    card.append(element('span','workbench-name',platform.label),element('span','workbench-counts',running+' 运行中 · '+pending+' 待我处理 · '+attention+' 需关注'))
+    const recent=[...own].sort((a,b)=>Number(b.status==='running')-Number(a.status==='running') || (b.updatedAt||0)-(a.updatedAt||0)).slice(0,3)
+    for(const node of recent){
+      const preview=element('span','workbench-preview')
+      preview.append(element('strong','',node.title||'未命名会话'),element('span','',taskLedger.info(node).label+' · '+(node.summary?.assistant?.text||node.summary?.user?.text||'暂无正文摘要').slice(0,105)))
+      card.append(preview)
+    }
+    if(!own.length)card.append(element('span','workbench-preview',platform.available===false?'暂未连接，连接后自动显示':'暂无已读取会话'))
+    card.append(element('span','workbench-open','展开工作台 · 全部 '+own.length+' 个会话 →'))
+    card.addEventListener('click',()=>openWorkbench(platform));return card
+  })
+  const host=document.querySelector('#workbench-overview')
+  const focusedPlatform=host.contains(document.activeElement)?document.activeElement.dataset.platform:null
+  host.replaceChildren(...cards)
+  if(focusedPlatform)cards.find(c=>c.dataset.platform===focusedPlatform)?.focus({preventScroll:true})
+}
 function renderTree() {
   if (state.snapshot === null) return
   const nodes = allNodes()
@@ -158,8 +197,9 @@ function renderTree() {
   roots = []
   const groups = []
   for (const platform of state.snapshot.platforms) {
+    if(state.focusPlatform && platform.id!==state.focusPlatform)continue
     // Filter root conversations, never remove completed children from their tree.
-    const sessions = platform.sessions.filter(node => state.filter === 'all' || (state.filter === 'pending' ? containsPending(node) : node.aggregate.attentionCount > 0 || node.aggregate.running > 0 || containsPending(node)))
+    const sessions = platform.sessions.filter(node => state.filter === 'all' || Boolean(state.focusPlatform) || (state.filter === 'pending' ? containsPending(node) : node.aggregate.attentionCount > 0 || node.aggregate.running > 0 || containsPending(node)))
     if (!sessions.length) continue
     const group = document.createElement('optgroup')
     const orphans = document.createElement('optgroup')
@@ -192,6 +232,7 @@ function renderTree() {
   filterAll.textContent = `历史对话 · ${state.snapshot.counts.total}`
   renderHistory()
   updateTaskPanel()
+  renderWorkbenches(nodes)
   const changed = nodes.filter(n => taskLedger.data.items[nodeKey(n)]?.changed)
   document.querySelector('#change-notice').textContent = changed.length ? '对话内容有更新 · ' + changed.length + '（点击查看）' : ''
   document.querySelector('#change-notice').hidden = !changed.length
@@ -203,6 +244,7 @@ document.querySelector('#change-notice').addEventListener('click',()=>{
 })
 window.addEventListener('observation-storage-error',()=>{serviceBanner.hidden=false;serviceBanner.textContent='IndexedDB 保存失败，当前修改尚未落盘，请保留输入并重试。'})
 function selectNode(node) {
+  if(state.filter==='attention')state.focusPlatform=node.platform
   const record = taskLedger.data.items[nodeKey(node)]
   if(record){record.changed=false;taskLedger.persist()}
   state.selectedKey = nodeKey(node)
@@ -470,6 +512,8 @@ function renderWindowState() {
 
 function setFilter(filter) {
   state.filter = filter
+  state.focusPlatform=null
+  if(filter==='attention'){detailRequest++;detailView.hidden=true;content.classList.remove('has-detail')}
   filterAttention.classList.toggle('active', filter === 'attention')
   filterAll.classList.toggle('active', filter === 'all')
   filterPending.classList.toggle('active', filter === 'pending')
