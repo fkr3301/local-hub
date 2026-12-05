@@ -330,3 +330,5 @@ body.page-mode .topbar { align-items:center; }
 #workbench-detail{display:flex;flex-direction:column;flex:1;min-height:0;gap:8px}#workbench-overview{overflow:auto;min-height:0}#workbench-detail>.root-label,#workbench-detail>#root-picker,#workbench-detail>#workbench-heading,#workbench-detail>#activity-panel{flex-shrink:0}
 
 #workbench-overview{grid-auto-rows:min-content;align-content:start;flex:1}.workbench-card{min-height:min-content}.workbench-card>*{flex-shrink:0}.workbench-preview strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+
+#completion-dot{writing-mode:horizontal-tb;border-radius:12px;background:#ef4444;color:white;font-size:12px;min-width:20px;padding:3px;margin-top:8px}#completion-dot[hidden],#completion-banner[hidden]{display:none}#completion-banner{background:#e8f6ed;color:#166534;border-color:#b8e0c4;padding:10px;font-weight:700}

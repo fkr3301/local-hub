@@ -1,4 +1,5 @@
-import { app, BrowserWindow, clipboard, ipcMain, Menu, screen, shell, Tray, nativeImage } from 'electron'
+import { app, BrowserWindow, clipboard, ipcMain, Menu, screen, shell, Tray, nativeImage, Notification } from 'electron'
+import { CompletionTracker } from './completions.mjs'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFile } from 'node:fs/promises'
@@ -21,6 +22,31 @@ const emptyPlatforms = [
 ]
 
 let mainWindow = null
+const completions=new CompletionTracker()
+let completionTimer=null, completionNotice=null, completionEnabled=true
+function completionState(){
+  const summary=completions.summary()
+  mainWindow?.webContents.send('hub:completions',summary)
+  tray?.setToolTip(summary.tasks ? '工作观察台 · '+summary.platforms+' 个工作台有 '+summary.tasks+' 项任务完成' : '工作观察台')
+  return summary
+}
+function openCompletions(){
+  setPageMode(true);mainWindow?.show();mainWindow?.focus()
+  mainWindow?.webContents.send('hub:show-completions')
+  completions.acknowledge();completionState()
+}
+function notifyCompletions(){
+  completionTimer=null
+  const summary=completions.drain()
+  if(!summary?.tasks || !completionEnabled)return
+  completionNotice?.close()
+  if(Notification.isSupported()){
+    completionNotice=new Notification({title:summary.platforms+' 个工作台有任务完成',body:summary.labels.join('、')+'：共 '+summary.tasks+' 项任务已完成，点击查看结果。',icon:path.join(here,'tray-icon.png')})
+    completionNotice.on('click',openCompletions)
+    completionNotice.on('failed',()=>{mainWindow?.webContents.send('hub:notification-error','系统通知未能显示，请通过侧栏完工数字查看。')})
+    completionNotice.show()
+  }
+}
 let tray = null
 let activeDisplay = null
 let expanded = false
@@ -61,6 +87,10 @@ function sendServiceState() {
 }
 
 function sendSnapshot(tree) {
+  if(!smokeTest){
+    completions.observe(tree);completionState()
+    if(completions.pending.size && !completionTimer)completionTimer=setTimeout(notifyCompletions,6000)
+  }
   hub.lastSnapshotAt = Date.now()
   mainWindow?.webContents.send('hub:snapshot', tree)
   sendServiceState()
@@ -373,6 +403,8 @@ function updateTrayMenu() {
     { label: pageMode ? '恢复侧栏' : '展开为页面', click: () => setPageMode(!pageMode) },
     { label: expanded ? '收起观察台' : '展开观察台', click: () => setExpanded(!expanded) },
     { label: pinned ? '取消固定' : '固定展开', type: 'checkbox', checked: pinned, click: () => setPinned(!pinned) },
+    { label: '查看完工结果', click: openCompletions },
+    { label: '完工通知', type:'checkbox', checked:completionEnabled, click:()=>{completionEnabled=!completionEnabled;completions.pending.clear();updateTrayMenu()} },
     { type: 'separator' },
     { label: '退出', click: () => { void quit() } },
   ]))
@@ -457,7 +489,12 @@ async function createWindow() {
       restoresSidebar: restored.x === opened.x && restored.width === opened.width && !pageMode,
     }
     process.stdout.write(`SMOKE_RESULT:${JSON.stringify(result)}\n`)
-    app.quit()
+    if(process.argv.includes('--test-notification')){
+      const testNotice=new Notification({title:'工作观察台 · 通知测试',body:'后台完工提醒已接入。这是一条测试通知，不代表任务完成。'})
+      testNotice.on('show',()=>process.stdout.write('NOTIFICATION_SHOWN\n'))
+      testNotice.on('failed',(_event,error)=>process.stdout.write('NOTIFICATION_FAILED:'+error+'\n'))
+      testNotice.show();setTimeout(()=>app.quit(),6000)
+    }else app.quit()
   }
 }
 
@@ -480,6 +517,8 @@ function registerIpc() {
     if (hovered) setExpanded(true)
     else collapseIfIdle()
   })
+  ipcMain.handle('hub:completions',()=>completions.summary())
+  ipcMain.on('hub:show-completions',openCompletions)
   ipcMain.on('app:quit', () => { void quit() })
   ipcMain.handle('window:state', () => ({ expanded, pinned, pageMode }))
   ipcMain.handle('hub:snapshot', async () => {
@@ -515,6 +554,7 @@ if (!smokeTest && !app.requestSingleInstanceLock()) {
     mainWindow?.focus()
   })
   app.on('ready', () => {
+    app.setAppUserModelId('com.localhub.observation')
     registerIpc()
     screen.on('display-metrics-changed', () => {
       activeDisplay = currentDisplay()

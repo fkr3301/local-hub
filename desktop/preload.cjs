@@ -3,6 +3,11 @@ const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('desktopApi', {
   getEvents: (after, epoch) => ipcRenderer.invoke('hub:events',after,epoch),
   onActivity: callback => ipcRenderer.on('hub:activity',(_event,payload)=>callback(payload)),
+  getCompletions: () => ipcRenderer.invoke('hub:completions'),
+  showCompletions: () => ipcRenderer.send('hub:show-completions'),
+  onCompletions: cb => ipcRenderer.on('hub:completions',(_e,p)=>cb(p)),
+  onShowCompletions: cb => ipcRenderer.on('hub:show-completions',()=>cb()),
+  onNotificationError: cb => ipcRenderer.on('hub:notification-error',(_e,p)=>cb(p)),
   getSnapshot: () => ipcRenderer.invoke('hub:snapshot'),
   getDetail: (platform, id) => ipcRenderer.invoke('hub:detail', platform, id),
   getWindowState: () => ipcRenderer.invoke('window:state'),

@@ -566,6 +566,16 @@ new window.ActivityFeed(observationStore, window.desktopApi, event => {
   const node=allNodes().find(n=>n.platform===event.platform && n.id===event.sessionId)
   if(node){setFilter('all');activeRootKey=null;selectNode(node)}
 })
+function renderCompletions(summary){
+  const dot=document.querySelector('#completion-dot'),banner=document.querySelector('#completion-banner')
+  dot.hidden=!summary.tasks;dot.textContent=summary.tasks
+  banner.hidden=!summary.tasks;banner.textContent=summary.platforms+' 个工作台有 '+summary.tasks+' 项任务完成 · 查看结果'
+}
+window.desktopApi.onCompletions?.(renderCompletions)
+window.desktopApi.getCompletions?.().then(renderCompletions)
+window.desktopApi.onShowCompletions?.(()=>{setFilter('pending');detailRequest++;detailView.hidden=true;content.classList.remove('has-detail')})
+window.desktopApi.onNotificationError?.(message=>{serviceBanner.hidden=false;serviceBanner.textContent=message})
+document.querySelector('#completion-banner').addEventListener('click',()=>window.desktopApi.showCompletions())
 setFilter(state.filter)
 void window.desktopApi.getWindowState().then(windowState => {
   state.window = windowState
