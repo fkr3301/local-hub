@@ -1,7 +1,7 @@
 (() => {
   class ActivityFeed {
-    constructor(store,api,onSelect) {
-      this.store=store;this.api=api;this.onSelect=onSelect;this.busy=false;this.limit=50;this.pending=0
+    constructor(store,api,onSelect,onMessages=async()=>{}) {
+      this.store=store;this.api=api;this.onMessages=onMessages;this.onSelect=onSelect;this.busy=false;this.limit=50;this.pending=0
       this.data=JSON.parse(store.getItem('activity-feed-v1') || '{"cursor":0,"epoch":null,"events":[]}')
       this.list=document.querySelector('#activity-list');this.notice=document.querySelector('#activity-new');this.status=document.querySelector('#activity-state')
       this.notice.addEventListener('click',()=>{this.pending=0;this.limit=50;this.render();this.list.scrollTop=0})
@@ -35,6 +35,7 @@
             }
           }
           for(const [key,events] of timelines)await this.store.setItem(key,JSON.stringify([...events.values()]))
+          await this.onMessages(page.events)
           const next={epoch:page.epoch,cursor:page.cursor,events:[...map.values()].slice(-5000),gap:this.data.gap || page.reset || (!this.data.epoch && page.retainedFrom>1)}
           await this.store.setItem('activity-feed-v1',JSON.stringify(next))
           const empty=this.data.events.length===0

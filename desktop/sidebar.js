@@ -44,6 +44,8 @@ const filterAll = document.querySelector('#filter-all')
 const pinButton = document.querySelector('#pin-button')
 const filterPending = document.querySelector('#filter-pending')
 const taskLedger = new window.TaskLedger(observationStore)
+const planLedger = new window.PlanLedger(observationStore)
+const planWorkspace = new window.PlanWorkspace(document.querySelector('#plan-workspace'),planLedger,window.desktopApi,node=>selectNode(node))
 let currentTaskNode = null
 function allNodes() {
   const nodes = []
@@ -191,6 +193,7 @@ function renderWorkbenches(nodes) {
 function renderTree() {
   if (state.snapshot === null) return
   const nodes = allNodes()
+  planLedger.register(state.snapshot)
   taskLedger.sync(nodes)
   filterPending.textContent = `待我处理 · ${nodes.filter(node => taskLedger.info(node).pending).length}`
   const containsPending = node => taskLedger.info(node).pending || node.children.some(containsPending)
@@ -225,6 +228,8 @@ function renderTree() {
   rootPicker.value = activeRootKey
   const root = roots.find(n => nodeKey(n) === activeRootKey)
   branchGraph.update(root, state.selectedKey)
+  planWorkspace.update(root)
+  document.querySelector('#source-branches').hidden=!root
   tree.hidden = !root
   rootPicker.disabled = !root
   emptyState.hidden = Boolean(root)
@@ -565,7 +570,7 @@ document.querySelector('#activity-baseline').addEventListener('click',()=>{taskL
 new window.ActivityFeed(observationStore, window.desktopApi, event => {
   const node=allNodes().find(n=>n.platform===event.platform && n.id===event.sessionId)
   if(node){setFilter('all');activeRootKey=null;selectNode(node)}
-})
+}, async events=>{if(events.length){planLedger.register(await window.desktopApi.getSnapshot());await planLedger.ingest(events)}})
 function renderCompletions(summary){
   const dot=document.querySelector('#completion-dot'),banner=document.querySelector('#completion-banner')
   dot.hidden=!summary.tasks;dot.textContent=summary.tasks

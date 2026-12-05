@@ -57,7 +57,8 @@
           </div>
           <label class="root-label" for="root-picker">当前主会话 <span>完整展示其全部分支</span></label>
           <select id="root-picker" aria-label="选择主会话"></select>
-          <div id="tree" class="tree"></div>
+          <section id="plan-workspace" hidden></section>
+          <details id="source-branches"><summary>原平台会话分支 · 查看全树</summary><div id="tree" class="tree"></div></details>
           <div id="empty-state" class="empty-state" hidden>
             <strong>暂时没有可显示的会话</strong>
             <span>服务连接正常后，这里会自动更新。</span>
@@ -76,6 +77,8 @@
   <script src="task-ledger.js"></script>
   <script src="branch-tree.js"></script>
   <script src="activity-feed.js"></script>
+  <script src="plan-ledger.js"></script>
+  <script src="plan-workspace.js"></script>
   <script src="sidebar.js"></script>
 </body>
 </html>
