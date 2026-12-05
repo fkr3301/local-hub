@@ -338,3 +338,6 @@ body.page-mode .topbar { align-items:center; }
 #workbench-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:3px 0}#workbench-heading h2{margin:0;font-size:17px}#workbench-heading>p{display:none}#history-browser{max-height:75px}.plan-main h3{margin:16px 0 8px}
 
 #plan-workspace{flex:0 0 auto;min-height:0;align-items:start}#plan-workspace>.plan-side{min-height:420px}
+
+/* The conversation tree is the default primary workspace. */
+#workbench-detail{overflow:hidden}#source-branches{display:flex;flex-direction:column;flex:1;min-height:200px}#source-branches #tree{height:auto;min-height:200px;flex:1}#plan-panel{flex:0 0 auto;border:1px solid var(--line);border-radius:10px;background:white}#plan-panel>summary{padding:10px 12px;cursor:pointer;font-weight:600}#plan-panel[open]{max-height:45vh;overflow:auto}#plan-workspace{padding:10px}#plan-panel #plan-workspace{margin:0}@media(min-width:900px){#content.has-detail #detail-view{flex:0 0 380px;min-width:0}#content.has-detail #tree-view{flex:1}}

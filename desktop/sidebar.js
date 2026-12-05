@@ -230,6 +230,7 @@ function renderTree() {
   branchGraph.update(root, state.selectedKey)
   planWorkspace.update(root)
   document.querySelector('#source-branches').hidden=!root
+  document.querySelector('#plan-panel').hidden=!root
   tree.hidden = !root
   rootPicker.disabled = !root
   emptyState.hidden = Boolean(root)
