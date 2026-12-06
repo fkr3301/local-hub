@@ -2,6 +2,14 @@
 
 All notable changes to `local-hub`. Dates are local (Asia/Shanghai).
 
+## Unreleased — 2026-12-06
+
+- Add a universal Agent ingestion API with a dedicated reporting key, persistent messages,
+  session status updates, parent-child branches and sequence-based duplicate protection.
+- Show external Agents in workbenches, history and the live branch tree. The desktop
+  “接入 Agent” button copies connection settings for trusted local integrations.
+- Include integration documentation, a Node.js reporting example and API regression tests.
+
 ## v1.3.0 — 2026-11-29
 
 Deep links and the daily digest.

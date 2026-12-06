@@ -2,7 +2,7 @@ import { app, BrowserWindow, clipboard, ipcMain, Menu, screen, shell, Tray, nati
 import { CompletionTracker } from './completions.mjs'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { appendFile } from 'node:fs/promises'
+import { appendFile, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -122,8 +122,8 @@ function attachFlow(tree, sessions) {
 async function refreshSnapshot() {
   try {
     const [tree, flat] = await Promise.all([
-      requestJson('/api/tree?nocustom=1'),
-      requestJson('/api/sessions?nocustom=1').catch(() => ({ sessions: [] })),
+      requestJson('/api/tree'),
+      requestJson('/api/sessions').catch(() => ({ sessions: [] })),
     ])
     attachFlow(tree, flat.sessions)
     hub.connected = true
@@ -169,7 +169,7 @@ async function runStream(url, token, controller) {
         signal: controller.signal,
         onActivity: payload => mainWindow?.webContents.send('hub:activity',payload),
         onSnapshot: payload => {
-          const sessions = (payload.sessions ?? []).filter(session => knownPlatforms.has(session.platform))
+          const sessions = (payload.sessions ?? [])
           hub.connected = true
           hub.error = null
           stopPolling()
@@ -189,8 +189,15 @@ async function runStream(url, token, controller) {
   }
 }
 
+async function agentConnection(){
+  const info=await requestJson('/api/agents/connection')
+  const config={url:new URL(info.path,hub.url).href,key:info.key,protocol:info.protocol}
+  const file=path.join(app.getPath('userData'),'agent-connection.json')
+  await writeFile(file,JSON.stringify(config,null,2));return {config,file}
+}
 function startStream() {
   if (smokeTest || hub.url === null) return
+  void agentConnection().catch(()=>{})
   stopStream()
   const controller = new AbortController()
   streamController = controller
@@ -249,6 +256,8 @@ async function ensureHub() {
         headers: existingToken === '' ? {} : { authorization: 'Bearer '+existingToken },
         signal: AbortSignal.timeout(1200),
       })
+      const connectionResponse=await fetch(existingUrl+'/api/agents/connection',{headers:existingToken===''?{}:{authorization:'Bearer '+existingToken},signal:AbortSignal.timeout(1200)})
+      if(!connectionResponse.ok)throw new Error('现有服务不支持通用接入')
       if(!eventsResponse.ok)throw new Error('现有服务不支持动态补齐接口')
       const eventsPage=await eventsResponse.json()
       if(!Array.isArray(eventsPage.events) || typeof eventsPage.epoch!=='string')throw new Error('动态接口版本不兼容')
@@ -516,6 +525,10 @@ function registerIpc() {
     hovered = Boolean(value)
     if (hovered) setExpanded(true)
     else collapseIfIdle()
+  })
+  ipcMain.handle('hub:agent-connection',async()=>{
+    const {config,file}=await agentConnection();clipboard.writeText(JSON.stringify(config,null,2))
+    return {url:config.url,file}
   })
   ipcMain.handle('hub:completions',()=>completions.summary())
   ipcMain.on('hub:show-completions',openCompletions)

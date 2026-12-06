@@ -1,0 +1,9 @@
+{
+  "agent": {"id":"my-agent","name":"我的 Agent"},
+  "session": {"id":"task-001","title":"我的第一个任务","status":"running"},
+  "sequence":1,
+  "messages":[
+    {"id":"question-1","role":"user","text":"帮我整理今天的工作"},
+    {"id":"answer-1","role":"assistant","text":"正在整理…"}
+  ]
+}

@@ -5,6 +5,7 @@
  * files (or opens SQLite read-only); nothing here writes to another platform.
  */
 import http from 'node:http'
+import {ExternalAgents} from './lib/external-agents.mjs'
 import { ActivityJournal } from './lib/activity-journal.mjs'
 import { readFile, stat as statFile, readdir, mkdir, writeFile, unlink } from 'node:fs/promises'
 import { watch } from 'node:fs'
@@ -39,7 +40,8 @@ if (!LOOPBACK && TOKEN === '') {
 }
 
 /** Registered adapters. Add one import and one entry to cover another platform. */
-const adapters = [dshAdapter, codexAdapter, qoderAdapter, workbuddyAdapter, customAdapter]
+const externalAdapter = await ExternalAgents.open(process.env.LOCAL_HUB_DATA_DIR || path.join(os.homedir(), '.local-hub'))
+const adapters = [externalAdapter,dshAdapter, codexAdapter, qoderAdapter, workbuddyAdapter, customAdapter]
 
 /** Platform ids the user may not take over. */
 const RESERVED_IDS = new Set(['dsh', 'codex', 'qoder', 'workbuddy', 'custom'])
@@ -60,7 +62,7 @@ const streamClients = new Set()
 const activityJournal = await ActivityJournal.open(path.join(process.env.LOCAL_HUB_DATA_DIR || path.join(os.homedir(), '.local-hub'), 'activity.json'))
 let activityError = null
 async function readActivityDetail(row) {
-  const adapter = adapters.find(a=>a.id===row.platform) || customAdapter
+  const adapter = row.platform.startsWith('external:') ? externalAdapter : adapters.find(a=>a.id===row.platform) || customAdapter
   const detail = await adapter.readSession(row.id)
   return detail ? observationDetail(detail,row.platform) : null
 }
@@ -316,7 +318,7 @@ async function listAll(options = {}) {
       if (wanted.length === 0) continue
       try {
         const sessions = await adapter.listSessions()
-        for (const session of sessions) rows.push(observationRow(session))
+        for (const session of sessions) if(!onlyPlatform || session.platform===onlyPlatform)rows.push(observationRow(session))
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         for (const item of described) item.error = message
@@ -463,6 +465,13 @@ async function handle(request, response) {
   const route = url.pathname
   const method = (request.method ?? 'GET').toUpperCase()
 
+  if(route==='/api/agents/ingest'){
+    if(method!=='POST'){sendJson(response,405,{error:'POST required'});return}
+    if(request.headers.authorization!=='Bearer '+externalAdapter.data.key){sendJson(response,401,{error:'invalid agent key'});return}
+    if(request.headers.origin){sendJson(response,403,{error:'browser-origin writes are not supported'});return}
+    try{const result=await externalAdapter.ingest(await readJsonBody(request));sendJson(response,200,result);void refreshAndPush()}catch(error){sendJson(response,400,{error:error.message})}
+    return
+  }
   // A shared secret is required whenever the listener is reachable from the network.
   if (TOKEN !== '') {
     const cookie = request.headers.cookie ?? ''
@@ -499,6 +508,7 @@ async function handle(request, response) {
     sendJson(response,200,{...activityJournal.page(after,url.searchParams.get('epoch')),error:activityError})
     return
   }
+  if(route==='/api/agents/connection'){sendJson(response,200,{protocol:1,key:externalAdapter.data.key,path:'/api/agents/ingest'});return}
   if (route === '/api/health') {
     sendJson(response, 200, { ok: true, uptimeMs: Date.now() - STARTED_AT, port: PORT })
     return
@@ -733,7 +743,7 @@ async function handle(request, response) {
   if (route === '/api/session') {
     const platform = url.searchParams.get('platform') ?? ''
     const id = url.searchParams.get('id') ?? ''
-    let adapter = adapters.find((candidate) => candidate.id === platform)
+    let adapter = platform.startsWith('external:') ? externalAdapter : adapters.find((candidate) => candidate.id === platform)
     if (adapter === undefined && typeof customAdapter.describe === 'function') {
       const described = await customAdapter.describe()
       if (described.some((item) => item.id === platform)) adapter = customAdapter

@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('desktopApi', {
   onCompletions: cb => ipcRenderer.on('hub:completions',(_e,p)=>cb(p)),
   onShowCompletions: cb => ipcRenderer.on('hub:show-completions',()=>cb()),
   onNotificationError: cb => ipcRenderer.on('hub:notification-error',(_e,p)=>cb(p)),
+  copyAgentConnection: () => ipcRenderer.invoke('hub:agent-connection'),
   getSnapshot: () => ipcRenderer.invoke('hub:snapshot'),
   getDetail: (platform, id) => ipcRenderer.invoke('hub:detail', platform, id),
   getWindowState: () => ipcRenderer.invoke('window:state'),

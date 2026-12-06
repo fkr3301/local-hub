@@ -681,6 +681,7 @@ document.querySelector('#back-button').addEventListener('click', () => {
 })
 document.querySelector('#collapse-button').addEventListener('click', () => window.desktopApi.collapse())
 document.querySelector('#page-button').addEventListener('click', () => window.desktopApi.setPageMode(!state.window.pageMode))
+document.querySelector('#connect-agent').addEventListener('click',async()=>{try{const info=await window.desktopApi.copyAgentConnection();serviceBanner.hidden=false;serviceBanner.textContent='接入配置已复制。地址：'+info.url+'；配置文件：'+info.file}catch(error){serviceBanner.hidden=false;serviceBanner.textContent='无法获取接入配置：'+error.message}})
 document.querySelector('#quit-button').addEventListener('click', () => window.desktopApi.quit())
 pinButton.addEventListener('click', () => window.desktopApi.setPinned(!state.window.pinned))
 document.querySelector('#handle').addEventListener('mouseenter', () => window.desktopApi.setExpanded(true))
