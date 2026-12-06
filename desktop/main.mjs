@@ -354,10 +354,11 @@ function applyFinalBounds(bounds) {
   if (mainWindow === null) return
   mainWindow.setBounds(bounds)
   // Windows can round native window sizes up at fractional display scales.
-  // Keep page mode inside the work area, including its taskbar boundary.
-  if (pageMode && expanded) {
+  // Keep both sidebar and page mode above the taskbar. The sidebar deliberately
+  // extends offscreen horizontally while collapsed, so only pages clamp width.
+  {
     const actual = mainWindow.getBounds()
-    const overflowX = Math.max(0, actual.x + actual.width - (bounds.x + bounds.width))
+    const overflowX = pageMode && expanded ? Math.max(0, actual.x + actual.width - (bounds.x + bounds.width)) : 0
     const overflowY = Math.max(0, actual.y + actual.height - (bounds.y + bounds.height))
     if (overflowX || overflowY) mainWindow.setBounds({ ...bounds, width: Math.max(1, bounds.width - overflowX), height: Math.max(1, bounds.height - overflowY) })
   }
@@ -453,6 +454,7 @@ async function createWindow() {
       webSecurity: true,
     },
   })
+  applyFinalBounds(bounds)
   mainWindow.setAlwaysOnTop(true, 'screen-saver')
   mainWindow.webContents.on('did-create-window', (_event, child) => child.close())
   mainWindow.on('blur', () => {

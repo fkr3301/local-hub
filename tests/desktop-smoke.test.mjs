@@ -46,4 +46,7 @@ test('Electron creates a right-edge window and loads the isolated sidebar render
   assert.equal(result.aboveTaskbar, true)
   assert.equal(result.stableWidth, true)
   assert.equal(result.expandable, true)
+  assert.equal(result.pageFillsWorkArea, true)
+  assert.equal(result.restoresSidebar, true)
+  assert.ok(result.bounds.restored.y + result.bounds.restored.height <= result.bounds.area.y + result.bounds.area.height)
 })

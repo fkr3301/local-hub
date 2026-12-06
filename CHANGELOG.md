@@ -4,6 +4,8 @@ All notable changes to `local-hub`. Dates are local (Asia/Shanghai).
 
 ## Unreleased — 2026-12-06
 
+- Keep the desktop sidebar above the Windows taskbar at fractional display scales,
+  including initial launch and restoring from page mode.
 - Add a universal Agent ingestion API with a dedicated reporting key, persistent messages,
   session status updates, parent-child branches and sequence-based duplicate protection.
 - Show external Agents in workbenches, history and the live branch tree. The desktop
