@@ -319,7 +319,7 @@ body.page-mode .topbar { align-items:center; }
 #detail { margin-top:8px; }
 .flow-details summary { cursor:pointer; color:var(--muted); margin-bottom:8px; }
 .flow-details .message-card { margin:7px 0; }
-@media(min-width:900px) { #content.has-detail { flex-direction:row; } #content.has-detail #tree-view { flex:1; } #content.has-detail #detail-view { flex:0 0 330px; border-top:0; border-left:1px solid var(--line); } }
+@media(min-width:900px) { #content.has-detail { flex-direction:row; } #content.has-detail #tree-view { flex:1; } #content.has-detail #detail-view { flex:0 0 330px; min-width:0; border-top:0; border-left:1px solid var(--line); } }
 @media(max-height:650px) { #content.has-detail #tree-view { flex-basis:60%; } .bt-minimap { width:88px; } .bt-minimap svg { height:42px; } .bt-hint { display:none; } }
 .timeline-turn { padding:10px; border-left:2px solid var(--blue); margin:10px 0; background:#f7f9fc; } .timeline-turn summary { cursor:pointer; overflow-wrap:anywhere; } .timeline-turn .message-card { margin-top:8px; } .raw-record pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:250px; overflow:auto; font-size:11px; }
 
@@ -327,17 +327,150 @@ body.page-mode .topbar { align-items:center; }
 
 #workbench-overview{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px;padding:16px}#workbench-overview[hidden],#workbench-detail[hidden],#workbench-heading[hidden]{display:none}.workbench-card{display:flex;flex-direction:column;gap:12px;min-height:225px;text-align:left;padding:20px;border:1px solid #dce4f1;border-radius:16px;background:linear-gradient(150deg,#fff,#f1f6ff);cursor:pointer;box-shadow:0 3px 14px #1f3b6410}.workbench-card:hover{border-color:#7ba6f8;box-shadow:0 6px 20px #1f3b6420}.workbench-card:focus-visible{outline:3px solid #2563eb;outline-offset:2px}.workbench-name{font-size:20px;font-weight:700}.workbench-counts{color:#2457a5;font-weight:600}.workbench-preview{display:flex;flex-direction:column;gap:5px;border-top:1px solid #e1e7f1;padding-top:10px}.workbench-preview strong{overflow-wrap:anywhere}.workbench-preview>span{color:#687386;font-size:12px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.workbench-open{margin-top:auto;padding-top:10px;color:#2563eb;font-weight:600}#workbench-heading{padding:12px 6px}#workbench-title{margin:12px 0 6px;font-size:20px}@media(min-width:1100px){#workbench-overview{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
-#workbench-detail{display:flex;flex-direction:column;flex:1;min-height:0;gap:8px}#workbench-overview{overflow:auto;min-height:0}#workbench-detail>.root-label,#workbench-detail>#root-picker,#workbench-detail>#workbench-heading,#workbench-detail>#activity-panel{flex-shrink:0}
+#workbench-detail{display:flex;flex-direction:column;flex:1;min-height:0;gap:8px;overflow:hidden}#source-branches{display:flex;flex-direction:column;flex:1;min-height:200px}#source-branches #tree{height:auto;min-height:200px;flex:1}#workbench-overview{overflow:auto;min-height:0}#workbench-detail>.root-label,#workbench-detail>#root-picker,#workbench-detail>#workbench-heading,#workbench-detail>#activity-panel{flex-shrink:0}
 
 #workbench-overview{grid-auto-rows:min-content;align-content:start;flex:1}.workbench-card{min-height:min-content}.workbench-card>*{flex-shrink:0}.workbench-preview strong{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
 #completion-dot{writing-mode:horizontal-tb;border-radius:12px;background:#ef4444;color:white;font-size:12px;min-width:20px;padding:3px;margin-top:8px}#completion-dot[hidden],#completion-banner[hidden]{display:none}#completion-banner{background:#e8f6ed;color:#166534;border-color:#b8e0c4;padding:10px;font-weight:700}
 
-#workbench-detail{overflow:auto}#plan-workspace{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:18px;flex:1;min-height:480px}#plan-workspace>section,#plan-workspace>aside{min-width:0;background:white;border:1px solid #dce4f1;border-radius:14px;padding:20px}.plan-main h2{margin:0 0 6px;font-size:22px;overflow-wrap:anywhere}.plan-main input,.plan-main textarea{display:block;width:100%;box-sizing:border-box;font:inherit;margin:10px 0;padding:12px;border:1px solid #cdd8e8;border-radius:8px}.plan-main textarea{resize:vertical;min-height:150px}.plan-chat{max-height:300px;overflow:auto;margin:14px 0;line-height:1.6}.plan-message{padding:12px;margin:8px 0;border-radius:10px;background:#f5f7fb}.plan-message.user{background:#edf3ff}.plan-message p,.plan-body{white-space:pre-wrap;overflow-wrap:anywhere;margin:7px 0}.plan-actions{display:flex;flex-wrap:wrap;gap:6px}.plan-branches{display:flex;flex-direction:column;gap:12px;border-left:2px solid #bed1f5;padding-left:14px}.plan-branch{padding:12px;text-align:left;background:white;border:1px solid #dce4f1;border-radius:9px;cursor:pointer}.plan-branch strong,.plan-branch span{display:block}.plan-branch.active{border-color:#2563eb;background:#edf3ff}.plan-branch span{font-size:12px;color:#63718a;margin-top:6px}.plan-result{max-height:420px;overflow:auto;margin-top:18px}.plan-record{padding:10px;border-bottom:1px solid #e2e8f0}.plan-record summary{cursor:pointer;overflow-wrap:anywhere}#source-branches{flex-shrink:0}#source-branches>summary{cursor:pointer;padding:12px;font-weight:600}#source-branches #tree{height:350px;min-height:350px}#history-browser{max-height:115px}@media(max-width:900px){#plan-workspace{grid-template-columns:1fr}#workbench-detail{min-height:0;overflow:auto}}@media(min-width:900px){#content.has-detail #detail-view{flex:2;min-width:50%}#content.has-detail #tree-view{flex:1}}
 
-#workbench-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:3px 0}#workbench-heading h2{margin:0;font-size:17px}#workbench-heading>p{display:none}#history-browser{max-height:75px}.plan-main h3{margin:16px 0 8px}
+#workbench-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:3px 0}#workbench-heading h2{margin:0;font-size:17px}#workbench-heading>p{display:none}#history-browser{max-height:75px}
 
-#plan-workspace{flex:0 0 auto;min-height:0;align-items:start}#plan-workspace>.plan-side{min-height:420px}
 
 /* The conversation tree is the default primary workspace. */
-#workbench-detail{overflow:hidden}#source-branches{display:flex;flex-direction:column;flex:1;min-height:200px}#source-branches #tree{height:auto;min-height:200px;flex:1}#plan-panel{flex:0 0 auto;border:1px solid var(--line);border-radius:10px;background:white}#plan-panel>summary{padding:10px 12px;cursor:pointer;font-weight:600}#plan-panel[open]{max-height:45vh;overflow:auto}#plan-workspace{padding:10px}#plan-panel #plan-workspace{margin:0}@media(min-width:900px){#content.has-detail #detail-view{flex:0 0 380px;min-width:0}#content.has-detail #tree-view{flex:1}}
+
+/* ---- Local plan branches: visually distinct from platform conversations ---- */
+.bt-edge-local { stroke: #8b5cf6; stroke-dasharray: 6 5; }
+.bt-edge-platform { stroke: #b4c4dc; }
+.bt-card.bt-local {
+  border-style: dashed;
+  border-color: #b9a5f5;
+  background: #fbf9ff;
+  cursor: default;
+}
+.bt-card.bt-local:hover { border-color: #7c3aed; }
+.bt-card.bt-local.is-current { border-style: solid; border-color: #7c3aed; box-shadow: 0 0 0 2px #7c3aed24; }
+.bt-mini-node.local { fill: #c4b5fd; }
+.bt-plan-flag {
+  display: inline-block; padding: 2px 7px; margin: 7px 0 3px; border-radius: 5px;
+  font-size: 11px; color: #6b7280; background: #eef1f5;
+}
+.bt-plan-flag.current { color: #fff; background: #7c3aed; font-weight: 700; }
+.bt-plan-flag.paused { color: #a75b00; background: var(--orange-soft); }
+.bt-result-status {
+  display: inline-block; padding: 2px 7px; margin: 7px 0 3px; border-radius: 5px;
+  font-size: 11px; color: #18794e; background: var(--green-soft);
+}
+.bt-result-status.waiting { color: #a75b00; background: var(--orange-soft); }
+.bt-result-status.completed { color: #166534; background: #d9f2e3; font-weight: 700; }
+.bt-plan-progress, .bt-plan-latest, .bt-plan-body {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  font-size: 11px; line-height: 1.45; margin-top: 6px; color: var(--muted); overflow-wrap: anywhere;
+}
+.bt-plan-latest { color: var(--text); }
+.bt-plan-body { -webkit-line-clamp: 3; white-space: pre-wrap; }
+.bt-plan-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.bt-card-action {
+  padding: 3px 6px; border: 1px solid #d5cbf7; border-radius: 6px; background: #fff;
+  color: #5b21b6; font-size: 10.5px; cursor: pointer;
+}
+.bt-card-action:hover { border-color: #7c3aed; background: #f5f1ff; }
+.bt-branch-button { border-color: #bcd3ff; color: var(--blue); }
+.bt-branch-button:hover { border-color: var(--blue); background: var(--blue-soft); }
+
+/* The editor opens beside the card it branches from; it never leaves the tree. */
+.bt-editor {
+  position: absolute; z-index: 5; width: 320px; padding: 14px;
+  border: 1px solid #7c3aed; border-radius: 12px; background: #fff;
+  box-shadow: 0 12px 32px #17203326; cursor: default;
+}
+.bt-editor h3 { margin: 0 0 6px; font-size: 13px; }
+.bt-editor-field { display: block; margin-top: 9px; }
+.bt-editor-field > span { display: block; margin-bottom: 3px; font-size: 11px; color: var(--muted); }
+.bt-editor-field input, .bt-editor-field textarea {
+  display: block; width: 100%; box-sizing: border-box; padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: 12px; resize: vertical;
+}
+.bt-editor-check { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 12px; }
+.bt-editor-actions { display: flex; gap: 6px; margin-top: 10px; }
+.bt-editor-message { margin: 8px 0 0; color: var(--red); font-size: 11px; min-height: 14px; }
+
+/* New cards outside the viewport are announced, never scrolled to automatically. */
+.bt-locate {
+  position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+  padding: 7px 12px; border: 1px solid #7c3aed; border-radius: 999px;
+  background: #fff; color: #5b21b6; font-size: 12px; font-weight: 600; cursor: pointer;
+  box-shadow: 0 6px 18px #17203322;
+}
+.bt-locate[hidden] { display: none; }
+.bt-locate:hover { background: #f5f1ff; }
+
+#undo-delete { align-self: flex-start; border-color: #7c3aed; color: #5b21b6; }
+#undo-delete[hidden] { display: none; }
+.plan-detail-row { padding: 8px 0; border-top: 1px solid var(--line); }
+.plan-detail-row strong { display: block; font-size: 12px; }
+.plan-detail-row .note { margin: 2px 0 0; }
+
+/* ---- Resizable split: the activity pane above, the conversation tree below ---- */
+#activity-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* While collapsed the panel is only its summary row, so the height is off. */
+  height: var(--activity-height, 340px);
+  overflow: hidden;
+}
+#activity-panel:not([open]) { height: auto; overflow: visible; }
+#activity-panel > summary,
+#activity-panel > button,
+#activity-panel > p { flex: 0 0 auto; }
+/* The list takes whatever the pane gives it instead of a fixed cap. */
+#activity-panel > #activity-list { flex: 1 1 auto; min-height: 60px; max-height: none; overflow: auto; }
+#activity-panel:not([open]) > #activity-list { max-height: 260px; }
+
+.pane-splitter {
+  flex: 0 0 auto;
+  height: 12px;
+  margin: -4px 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ns-resize;
+  touch-action: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  z-index: 2;
+}
+.pane-splitter::before {
+  content: '';
+  width: 46px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  transition: background 0.15s, width 0.15s;
+}
+.pane-splitter:hover::before,
+.pane-splitter:focus-visible::before,
+.pane-splitter.dragging::before { background: var(--blue); width: 72px; }
+.pane-splitter:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; border-radius: 6px; }
+.pane-splitter.dragging { cursor: ns-resize; }
+/* Nothing else may react to the pointer while a pane is being dragged. */
+body.pane-dragging, body.pane-dragging * { cursor: ns-resize !important; user-select: none !important; }
+/* A collapsed activity panel has nothing to resize. */
+#activity-panel:not([open]) + .pane-splitter { display: none; }
+
+/* ---- WorkBuddy conversation: the reply shows, the working notes stay folded ---- */
+.detail-section.hide-progress .event.is-progress { display: none; }
+.timeline-progress { margin: 8px 0 0; }
+.timeline-progress > summary {
+  cursor: pointer; font-size: 11.5px; color: var(--muted);
+  padding: 4px 0; list-style: revert;
+}
+.timeline-progress > summary:hover { color: var(--text); }
+.timeline-progress .message-card { opacity: 0.86; }
+.progress-toggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin: 0 0 8px; font-size: 11.5px; color: var(--muted); cursor: pointer;
+}
+.progress-toggle input { margin: 0; cursor: pointer; }

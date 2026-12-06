@@ -49,6 +49,7 @@
             <div id="activity-list"></div>
             <button id="activity-more" class="action-button" hidden>显示更早动态</button>
           </details>
+          <div id="activity-splitter" class="pane-splitter" role="separator" aria-orientation="horizontal" aria-label="拖动调整全局动态与主对话区域的高度，双击恢复默认" tabindex="0"></div>
           <div id="history-browser" hidden>
             <input id="history-search" type="search" placeholder="搜索历史标题、平台或摘要" aria-label="搜索历史对话">
             <div id="history-count" class="note" aria-live="polite"></div>
@@ -57,7 +58,7 @@
           </div>
           <label class="root-label" for="root-picker">当前主会话 <span>完整展示其全部分支</span></label>
           <select id="root-picker" aria-label="选择主会话"></select>
-          <details id="plan-panel"><summary>计划与改动 · 点击展开</summary><section id="plan-workspace" hidden></section></details>
+          <button id="undo-delete" class="action-button" type="button" hidden></button>
           <section id="source-branches"><div id="tree" class="tree"></div></section>
           <div id="empty-state" class="empty-state" hidden>
             <strong>暂时没有可显示的会话</strong>
@@ -77,8 +78,8 @@
   <script src="task-ledger.js"></script>
   <script src="branch-tree.js"></script>
   <script src="activity-feed.js"></script>
-  <script src="plan-ledger.js"></script>
-  <script src="plan-workspace.js"></script>
+  <script src="pane-splitter.js"></script>
+  <script src="plan-tree.js"></script>
   <script src="sidebar.js"></script>
 </body>
 </html>

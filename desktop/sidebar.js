@@ -44,9 +44,23 @@ const filterAll = document.querySelector('#filter-all')
 const pinButton = document.querySelector('#pin-button')
 const filterPending = document.querySelector('#filter-pending')
 const taskLedger = new window.TaskLedger(observationStore)
-const planLedger = new window.PlanLedger(observationStore)
-const planWorkspace = new window.PlanWorkspace(document.querySelector('#plan-workspace'),planLedger,window.desktopApi,node=>selectNode(node))
+const planTree = new window.PlanTree(observationStore)
+const planSessionNodeId = window.planSessionNodeId
 let currentTaskNode = null
+
+// The activity pane and the conversation tree share the column; the handle
+// between them lets the user decide how much of each to see.
+new window.PaneSplitter({
+  handle: document.querySelector('#activity-splitter'),
+  pane: document.querySelector('#activity-panel'),
+  host: document.querySelector('#workbench-detail'),
+  store: observationStore,
+  name: 'activity',
+  variable: '--activity-height',
+  fallback: 340,
+  min: 120,
+  reserve: 240,
+})
 function allNodes() {
   const nodes = []
   const walk = node => { nodes.push(node); node.children.forEach(walk) }
@@ -144,7 +158,26 @@ function renderHistory() {
   document.querySelector('#history-browser').scrollTop = scroll
 }
 const rootPicker = document.querySelector('#root-picker')
-const branchGraph = new window.BranchTree(tree, selectNode, statusLabels, node => taskLedger.info(node))
+const planActions = {
+  createPlan: async fields => {
+    const node = planTree.createPlan(fields)
+    await planTree.save()
+    renderTree()
+    return node
+  },
+  setCurrent: async node => {
+    planTree.setCurrent(node.sourceSessionKey, node.id)
+    await planTree.save()
+    renderTree()
+  },
+  pause: async node => {
+    planTree.pause(node.sourceSessionKey)
+    await planTree.save()
+    renderTree()
+  },
+  remove: node => confirmRemovePlan(node),
+}
+const branchGraph = new window.BranchTree(tree, selectNode, statusLabels, node => taskLedger.info(node), planTree, planActions)
 rootPicker.addEventListener('change', () => {
   activeRootKey = rootPicker.value
   detailRequest += 1
@@ -193,7 +226,6 @@ function renderWorkbenches(nodes) {
 function renderTree() {
   if (state.snapshot === null) return
   const nodes = allNodes()
-  planLedger.register(state.snapshot)
   taskLedger.sync(nodes)
   filterPending.textContent = `待我处理 · ${nodes.filter(node => taskLedger.info(node).pending).length}`
   const containsPending = node => taskLedger.info(node).pending || node.children.some(containsPending)
@@ -228,9 +260,7 @@ function renderTree() {
   rootPicker.value = activeRootKey
   const root = roots.find(n => nodeKey(n) === activeRootKey)
   branchGraph.update(root, state.selectedKey)
-  planWorkspace.update(root)
   document.querySelector('#source-branches').hidden=!root
-  document.querySelector('#plan-panel').hidden=!root
   tree.hidden = !root
   rootPicker.disabled = !root
   emptyState.hidden = Boolean(root)
@@ -249,7 +279,100 @@ document.querySelector('#change-notice').addEventListener('click',()=>{
   if(node){setFilter('all');activeRootKey=null;selectNode(node)}
 })
 window.addEventListener('observation-storage-error',()=>{serviceBanner.hidden=false;serviceBanner.textContent='IndexedDB 保存失败，当前修改尚未落盘，请保留输入并重试。'})
+/** Platform status of a session key, used to decide whether a round is complete. */
+function statusOfSessionKey(sessionKey) {
+  const node = allNodes().find(item => nodeKey(item) === sessionKey)
+  return node?.status ?? null
+}
+
+/**
+ * Deleting a plan only removes the local card. Say exactly what will happen
+ * before acting, and never touch the platform conversation itself.
+ */
+function confirmRemovePlan(node) {
+  const impact = planTree.impactOf(node.id)
+  if (!impact) return
+  const lines = [
+    `将移除本地计划卡片「${impact.title}」。`,
+    impact.promoted.length
+      ? `其后的 ${impact.results} 个结果、${impact.subPlans} 个子计划会接到上一级卡片，并保持原有顺序。`
+      : '这张计划卡片下面没有其他记录。',
+    '原平台的真实对话记录不会被删除。',
+  ]
+  if (impact.isCurrent) lines.push('它是当前计划：删除后会暂停自动归入，请重新选择当前计划。')
+  if (!window.confirm(lines.join('\n\n') + '\n\n确认移除这张计划卡片？')) return
+  planTree.deletePlan(node.id)
+  void planTree.save()
+  renderTree()
+  showUndo()
+}
+
+function showUndo() {
+  const record = planTree.lastDeleted()
+  const button = document.querySelector('#undo-delete')
+  if (!button) return
+  button.hidden = !record
+  if (record) button.textContent = `撤销删除「${record.node.title}」`
+}
+
+document.querySelector('#undo-delete')?.addEventListener('click', () => {
+  planTree.undo()
+  void planTree.save()
+  renderTree()
+  showUndo()
+})
+
+/** Plan and result cards recorded under a platform session, for the detail view. */
+function renderPlanSection(node) {
+  const sessionKey = nodeKey(node)
+  const rootId = planSessionNodeId(node.platform, node.id)
+  const own = planTree.children(rootId)
+  const current = planTree.currentPlan(sessionKey)
+  const paused = planTree.isPaused(sessionKey)
+  const section = element('section', 'detail-section plan-detail')
+  section.append(element('h3', '', '本地计划分支'))
+  if (!own.length) {
+    section.append(element('p', 'note', '这个会话还没有计划卡片。在分支树的任意卡片上点「＋计划分支」即可创建。'))
+    return section
+  }
+  const status = element('p', 'note')
+  status.textContent = current
+    ? `当前计划：${current.title}（关联 ${node.platform} · ${node.title || '未命名会话'}）`
+    : paused ? '已暂停自动归入，新问答不会自动记录到计划下。' : '尚未选择当前计划，新问答不会自动归入。'
+  section.append(status)
+  const walk = (parentId, depth) => {
+    for (const item of planTree.children(parentId)) {
+      const row = element('div', 'plan-detail-row')
+      row.style.marginLeft = `${depth * 14}px`
+      if (item.kind === 'plan') {
+        const progress = planTree.planProgress(item.id)
+        row.append(element('strong', '', item.title))
+        row.append(element('span', 'note', `${item.id === current?.id ? '当前计划 · ' : ''}${progress.results} 个结果 · ${progress.answered} 已回复 · ${progress.waiting} 等待回复`))
+        if (item.change) row.append(element('p', 'plan-body', '要改：' + item.change))
+        if (item.steps) row.append(element('p', 'plan-body', '步骤：' + item.steps))
+        if (item.acceptance) row.append(element('p', 'plan-body', '验收：' + item.acceptance))
+        if (progress.latestReply) row.append(element('p', 'plan-body', '最新回复：' + progress.latestReply))
+      } else {
+        const label = { waiting: '等待回复', replied: '已回复', completed: '已完成' }[item.status] ?? '状态未知'
+        row.append(element('strong', '', label))
+        row.append(element('p', 'plan-body', '问题：' + (item.questionText || '此片段未提供前置问题')))
+        const reply = item.answers.map(a => a.text).filter(t => String(t).trim() !== '')
+        row.append(element('p', 'plan-body', '回复：' + (reply.length ? reply.join('\n\n') : '尚未读取到回复')))
+      }
+      section.append(row)
+      walk(item.id, depth + 1)
+    }
+  }
+  walk(rootId, 0)
+  return section
+}
+
 function selectNode(node) {
+  // A local plan or result card is not a platform conversation: open its source.
+  if (node.kind === 'plan' || node.kind === 'result') {
+    const source = allNodes().find(item => nodeKey(item) === node.sourceSessionKey)
+    if (source) { selectNode(source); return }
+  }
   if(state.filter==='attention')state.focusPlatform=node.platform
   const record = taskLedger.data.items[nodeKey(node)]
   if(record){record.changed=false;taskLedger.persist()}
@@ -274,6 +397,7 @@ async function loadDetail(node) {
     renderDetail(detail)
     renderTimeline(detail)
     mountTaskPanel(node)
+    if (node.kind === undefined || node.kind === 'session') article.append(renderPlanSection(node))
     renderDetailFlow(node, article)
   } catch (error) {
     if (request !== detailRequest) return
@@ -305,6 +429,13 @@ function renderTimeline(detail) {
       row.append(messageCard('问题',turn.question || '此片段未提供前置问题','user'))
       if (!turn.answers.length) row.append(element('p','note','尚未读取到回复'))
       for (const answer of turn.answers) row.append(messageCard('回复',answer.text,'assistant'))
+      // Intermediate notes stay out of the way until asked for.
+      if (turn.progress?.length) {
+        const steps = element('details','timeline-progress')
+        steps.append(element('summary','',`过程记录 · ${turn.progress.length} 条`))
+        for (const step of turn.progress) steps.append(messageCard('过程',step.text,'assistant'))
+        row.append(steps)
+      }
       const raw = element('details','raw-record')
       raw.append(element('summary','','原始数据（排查用）'))
       raw.addEventListener('toggle',()=>{if(raw.open && raw.children.length===1)raw.append(element('pre','',JSON.stringify({question:turn.questionRaw ?? null,answers:turn.answers.map(e=>e.raw ?? { unavailable:true })},null,2)))})
@@ -471,9 +602,9 @@ function renderDetail(detail) {
     start = Math.max(0, start - 40)
     const fragment = document.createDocumentFragment()
     for (const event of events.slice(start, end)) {
-      const row = element('div', 'event ' + (event.role || '') + (event.id === evidenceId ? ' highlight' : ''))
+      const row = element('div', 'event ' + (event.role || '') + (event.progress === true ? ' is-progress' : '') + (event.id === evidenceId ? ' highlight' : ''))
       row.id = 'event-' + event.id
-      row.append(element('div', 'event-meta', (event.role === 'user' ? '你' : event.role === 'assistant' ? 'AI' : '记录') + ' · ' + formatTime(event.at)))
+      row.append(element('div', 'event-meta', (event.role === 'user' ? '你' : event.role === 'assistant' ? 'AI' : '记录') + ' · ' + formatTime(event.at) + (event.progress === true ? ' · 过程' : '')))
       row.append(element('div', '', event.text))
       if (event.truncated) row.append(element('p','note','这条消息过长，当前为截取内容。'))
       fragment.append(row)
@@ -484,7 +615,16 @@ function renderDetail(detail) {
     if (end !== events.length) detailView.scrollTop = oldTop + detailView.scrollHeight - oldHeight
   }
   more.addEventListener('click',loadOlder)
-  section.append(heading, more, list)
+  // Intermediate notes are hidden by default; this reveals them in place.
+  const showProgress = element('label', 'progress-toggle')
+  const toggle = element('input')
+  toggle.type = 'checkbox'
+  toggle.addEventListener('change', () => {
+    section.classList.toggle('hide-progress', !toggle.checked)
+  })
+  showProgress.append(toggle, element('span', '', '显示过程记录'))
+  section.classList.add('hide-progress')
+  section.append(heading, showProgress, more, list)
   article.append(section)
   loadOlder()
   if (!events.length) section.append(element('p','note','该平台暂未提供可读取的历史消息；可查看上方摘要或跳转原应用。'))
@@ -571,7 +711,12 @@ document.querySelector('#activity-baseline').addEventListener('click',()=>{taskL
 new window.ActivityFeed(observationStore, window.desktopApi, event => {
   const node=allNodes().find(n=>n.platform===event.platform && n.id===event.sessionId)
   if(node){setFilter('all');activeRootKey=null;selectNode(node)}
-}, async events=>{if(events.length){planLedger.register(await window.desktopApi.getSnapshot());await planLedger.ingest(events)}})
+}, async events=>{
+  if(!events.length)return
+  const touched = planTree.ingest(events, { sessionStatusOf: key => statusOfSessionKey(key) })
+  await planTree.save()
+  if(touched.length) renderTree()
+})
 function renderCompletions(summary){
   const dot=document.querySelector('#completion-dot'),banner=document.querySelector('#completion-banner')
   dot.hidden=!summary.tasks;dot.textContent=summary.tasks

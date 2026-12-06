@@ -3,12 +3,15 @@
  *
  * Sources on disk (never written to):
  *   ~/.workbuddy/workbuddy.db (readOnly)   sessions, session_usage, automation_runs
+ *   ~/.workbuddy/projects/<p>/<id>.jsonl   the conversation itself, one JSON per line
  *   ~/.workbuddy/traces/<pid>/*.jsonl      trace_start / span_start records
  */
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import { attentionOf } from '../lib/attention.mjs'
+import { summaryOf } from '../lib/observation.mjs'
+import { readTranscript, transcriptIndex, latestRound, flowOf, PROJECTS_DIR } from '../lib/workbuddy-transcript.mjs'
 
 const ROOT = process.env.WORKBUDDY_HOME ?? path.join(os.homedir(), '.workbuddy')
 const DB_PATH = path.join(ROOT, 'workbuddy.db')
@@ -73,7 +76,10 @@ function clip(value, limit = 160) {
 /** Map a WorkBuddy status value onto the shared vocabulary. */
 function statusOf(value) {
   switch (String(value ?? '').toLowerCase()) {
+    case 'working':
     case 'active':
+    case 'running':
+    case 'pending':
       return 'running'
     case 'completed':
       return 'completed'
@@ -186,14 +192,26 @@ export const workbuddyAdapter = {
       available = false
     }
     const sqlite = await loadSqlite()
+    let projects = false
+    try {
+      await fsp.access(PROJECTS_DIR)
+      projects = true
+    } catch {
+      projects = false
+    }
     return {
       available,
       root: ROOT,
-      detail: { database: available && sqlite !== null ? DB_PATH : null, sqlite: sqlite !== null, traces: TRACES },
+      detail: {
+        database: available && sqlite !== null ? DB_PATH : null,
+        sqlite: sqlite !== null,
+        traces: TRACES,
+        transcripts: projects ? PROJECTS_DIR : null,
+      },
     }
   },
 
-  /** Every WorkBuddy session with its token usage. */
+  /** Every WorkBuddy session with its token usage and conversation summary. */
   async listSessions() {
     const now = Date.now()
     const rows = await query(
@@ -202,13 +220,22 @@ export const workbuddyAdapter = {
     const usageRows = await query('select session_id, used, size from session_usage')
     const usage = new Map()
     for (const row of usageRows ?? []) usage.set(row.session_id, { used: row.used ?? null, size: row.size ?? null })
-    const traces = await liveTraces(now)
-    const runningSessions = new Set((rows ?? []).filter((row) => statusOf(row.status) === 'running').map((row) => row.id))
+    const index = await transcriptIndex()
 
-    return (rows ?? []).map((row) => {
+    return await Promise.all((rows ?? []).map(async (row) => {
       const use = usage.get(row.id) ?? null
+      const file = index.get(row.id)
+      let transcript = null
+      if (file !== undefined) {
+        try {
+          transcript = await readTranscript(file)
+        } catch {
+          transcript = null
+        }
+      }
+      const latest = latestRound(transcript)
+      const flow = flowOf(transcript)
       const mine = 0 // Global traces cannot be attributed to a session without a verified session id.
-      const flow = []
       if (use !== null) {
         flow.push({
           kind: 'usage',
@@ -218,13 +245,11 @@ export const workbuddyAdapter = {
           at: null,
         })
       }
-      if (mine > 0) {
-        flow.push({ kind: 'trace', label: '实时', detail: `${mine} 个运行中的 trace`, status: 'running', at: null })
-      }
+      const title = clip(row.custom_title ?? transcript?.title ?? row.title ?? row.id.slice(0, 8), 120)
       return {
         platform: 'workbuddy',
         id: row.id,
-        title: clip(row.custom_title ?? row.title ?? row.id.slice(0, 8), 120),
+        title,
         cwd: typeof row.cwd === 'string' ? row.cwd : null,
         model: typeof row.model === 'string' ? row.model : null,
         branch: null,
@@ -233,39 +258,54 @@ export const workbuddyAdapter = {
         status: statusOf(row.status),
         runningSince: null,
         counters: {
-          turns: null,
-          tools: null,
-          messages: null,
-          events: null,
+          turns: transcript?.rounds.length ?? null,
+          tools: transcript?.tools ?? null,
+          messages: transcript?.events.length ?? null,
+          events: transcript?.ordinal ?? null,
           tokens: use?.used ?? null,
           contextSize: use?.size ?? null,
         },
         usage: use,
-        lastActivity: null,
+        lastActivity: latest.answer ?? latest.question ?? null,
         flow,
+        summary: summaryOf(transcript?.events ?? []),
+        transcriptHash: transcript?.hash,
+        source: { mode: 'transcript', readable: transcript !== null, observedAt: now },
         attention: workbuddyAttention(row, now),
         liveTraces: mine,
       }
-    })
+    }))
   },
 
-  /** One session plus its usage and any live traces. */
+  /** One session plus its conversation, usage and automation runs. */
   async readSession(id) {
     const rows = await query(
       'select id, cwd, title, custom_title, status, created_at, updated_at, model, source_mode from sessions where id = ?',
       [id],
     )
     const row = (rows ?? [])[0]
-    if (row === undefined) return null
-    const usageRows = await query('select session_id, used, size, updated_at from session_usage where session_id = ?', [id])
+    const index = await transcriptIndex()
+    const file = index.get(id)
+    let transcript = null
+    if (file !== undefined) {
+      try {
+        transcript = await readTranscript(file)
+      } catch {
+        transcript = null
+      }
+    }
+    if (row === undefined && transcript === null) return null
+
+    const usageRows = row === undefined ? [] : await query('select session_id, used, size, updated_at from session_usage where session_id = ?', [id])
     const use = (usageRows ?? [])[0] ?? null
     const runs = await query(
       'select thread_id, automation_id, status, thread_title, result_success, created_at, updated_at, failure_code, reason_code from automation_runs order by updated_at desc limit 500',
     )
     const mine = (runs ?? []).filter((run) => String(run.thread_id ?? '') === id)
-    const traces = await liveTraces(Date.now())
     const events = []
-    events.push({ id: `status-${row.status}-${row.updated_at}`, at: row.updated_at ?? null, kind: ['error', 'failed'].includes(row.status) ? 'error' : ['terminated', 'cancelled'].includes(row.status) ? 'abort' : 'state', text: `平台记录的会话状态：${row.status}` })
+    if (row !== undefined) {
+      events.push({ id: `status-${row.status}-${row.updated_at}`, at: row.updated_at ?? null, kind: ['error', 'failed'].includes(row.status) ? 'error' : ['terminated', 'cancelled'].includes(row.status) ? 'abort' : 'state', text: `平台记录的会话状态：${row.status}` })
+    }
     if (use !== null) {
       events.push({
         at: typeof use.updated_at === 'number' ? use.updated_at : null,
@@ -281,28 +321,37 @@ export const workbuddyAdapter = {
         text: `${run.status ?? '?'}${run.result_success === 1 ? ' · 成功' : ''}${run.failure_code ? ` · ${run.failure_code}` : ''}${run.reason_code ? ` · ${run.reason_code}` : ''}`,
       })
     }
-    for (const trace of []) { // Do not attach unrelated global traces to this conversation.
-      events.push({
-        at: trace.startedAt,
-        kind: 'trace',
-        text: `${trace.name} · PID ${trace.workerPid} · span ${trace.spans} · token ${trace.tokens}`,
-      })
-    }
+    // The conversation itself: questions, progress notes and the real replies.
+    for (const event of transcript?.events ?? []) events.push(event)
+
+    const latest = latestRound(transcript)
     return {
       session: {
         platform: 'workbuddy',
         id,
-        title: clip(row.custom_title ?? row.title ?? id.slice(0, 8), 120),
-        cwd: typeof row.cwd === 'string' ? row.cwd : null,
-        model: typeof row.model === 'string' ? row.model : null,
-        status: statusOf(row.status),
-        updatedAt: typeof row.updated_at === 'number' ? row.updated_at : null,
-        counters: { tokens: use?.used ?? null, contextSize: use?.size ?? null },
-        attention: workbuddyAttention(row, Date.now()),
+        title: clip(row?.custom_title ?? transcript?.title ?? row?.title ?? id.slice(0, 8), 120),
+        cwd: typeof row?.cwd === 'string' ? row.cwd : null,
+        model: typeof row?.model === 'string' ? row.model : null,
+        status: statusOf(row?.status),
+        updatedAt: typeof row?.updated_at === 'number' ? row.updated_at : null,
+        counters: {
+          turns: transcript?.rounds.length ?? null,
+          tools: transcript?.tools ?? null,
+          messages: transcript?.events.length ?? null,
+          tokens: use?.used ?? null,
+          contextSize: use?.size ?? null,
+        },
+        summary: summaryOf(transcript?.events ?? []),
+        transcriptHash: transcript?.hash,
+        attention: row === undefined ? null : workbuddyAttention(row, Date.now()),
       },
       events,
-      raw: { session: row, usage: use, automationRuns: mine },
-      note: 'WorkBuddy 的会话内容存在它自己的数据库里，这里只读取会话元数据、用量与自动化运行记录，不解析对话正文。',
+      truncated: transcript?.truncated === true,
+      transcriptPath: file ?? null,
+      raw: { session: row ?? null, usage: use, automationRuns: mine },
+      note: transcript === null
+        ? '没有找到这个会话的对话记录文件；这里只显示会话元数据与用量。'
+        : '对话正文读取自本机 WorkBuddy 的会话记录文件，仅读取，不写入。',
     }
   },
 }
