@@ -1,24 +1,53 @@
 # local-hub
 
-**One read-only canvas for every AI coding agent running on your machine.**
+**A local work observatory for Agent conversations, plan branches, results and follow-ups.**
 
-DSH, Codex, Qoder and WorkBuddy already write their conversations to disk. `local-hub` reads those files — never writes, never injects — and draws them as one board: each platform is a trunk, each session a card, each step a branch.
+`local-hub` reads local DSH, Codex, Qoder and WorkBuddy conversations and accepts reports from external Agents. It includes an Electron desktop app and a browser dashboard. The desktop app puts a horizontal branch tree at the center, where local plans connect conversations to their subsequent question-and-answer results.
 
-![canvas preview](docs/preview.svg)
+Source conversations remain read-only. The hub saves its own plans, review markers, activity journal and ingested messages. Saving a plan organizes your work; it does not send instructions to an Agent.
+
+[中文说明](README.zh.md) · [Changelog](CHANGELOG.md) · [Agent integration](docs/agent-integration.md)
 
 ## Why
 
 When several agents work in parallel you end up tab-hopping: which one is still running, which one died mid-turn, which question never got an answer. `local-hub` answers that with one screen and one red badge.
 
-- **Trunks and branches** — platforms on top-to-bottom lanes, sessions as cards, the execution chain (start → tool → result → message → done) as connected nodes.
-- **Needs attention** — anything interrupted, blocked, stalled or unfinished gets a red/orange badge, sorted worst-first, and the page title shows the count.
-- **Live, not polled** — `fs.watch` on the data roots + Server-Sent Events; a new message shows up in about a second. The header says `● live` or falls back to polling.
-- **Bring your own agent** — point it at any JSONL/JSON transcript, or at another `local-hub` instance, and it becomes a new trunk.
-- **Zero dependencies** — plain Node, no build step, no framework, ~1 MB of code.
+- **Per-platform workbenches** — see running and attention counts, then open a platform's sessions, history and branches.
+- **Tree-first desktop layout** — pan, zoom, fit the whole tree, navigate the minimap and switch between page and sidebar modes. Resize the activity and main conversation areas with a divider.
+- **Plan → result → next plan** — create a local plan from a session, plan or result card. Set it as current to collect newly observed question-and-answer rounds from that source session. Creation order stays stable as messages change.
+- **Conversation history** — search sessions and read their question-and-answer timelines. Cards show the question, latest reply, status and handwritten next step. WorkBuddy transcripts now include conversation text and distinguish working notes from replies.
+- **Review queue** — baseline old history on first use; surface subsequent completed or updated results for review. Acknowledge a particular result without losing your handwritten next step.
+- **Live activity and completion notices** — file watching, SSE and polling fallback, with durable cursor-based catch-up and deduplication. Desktop completion summaries also appear on the sidebar and through native notifications, subject to OS settings.
+- **External Agent integration** — use the reporting API, JSONL / JSON sources or another local-hub instance. Tools must expose readable data or actively report it.
+
+## Desktop workflow
+
+1. Choose a workbench and a root conversation. Use history search to find older sessions.
+2. Click **＋计划分支** on the card to branch from. Enter a title, changes, steps and acceptance criteria, then save with **设为当前计划** selected.
+3. Continue chatting in the original Agent. Newly observed rounds from that source session become result cards under the current plan. Switching plans does not move existing results or import old history into the new plan.
+4. Branch again from a result or pause automatic attribution. Deleting a local plan preserves its following records and creation order, supports undo, and never deletes source conversations.
+5. Use fit-to-tree and the minimap for an overview; **展开为页面** expands the workspace and **恢复侧栏** restores the sidebar.
+
+Local plan links are distinct from source-platform parent-child links. Missing parents and invalid relationships appear in a separate orphan group. Attribution is per source session, without semantic guesses across conversations. See the [plan branch guide](docs/plan-workspace.md) (Chinese).
 
 ## Quick start
 
-Requires **Node.js ≥ 22.5** (uses `node:sqlite` read-only for Codex/WorkBuddy). No `npm install` needed.
+Running from source requires **Node.js ≥ 22.5** (`node:sqlite` opens Codex/WorkBuddy databases read-only).
+
+### Electron desktop app
+
+From the repository directory:
+
+```sh
+npm ci
+npm run desktop
+```
+
+On Windows, `npm run dist:win` builds an installer into `release/`. The desktop app starts or connects to a compatible local observation service. Its backend still requires Node.js; use `LOCAL_HUB_NODE` to select a specific executable.
+
+### Browser dashboard / HTTP service
+
+The standalone service needs no npm dependencies:
 
 ```sh
 node server.mjs        # http://127.0.0.1:7801
@@ -26,6 +55,8 @@ node server.mjs        # http://127.0.0.1:7801
 
 Windows helpers: `start.cmd` (console window) or `run-hidden.vbs` (background, logs to `hub.log`).
 macOS / Linux: `./start.sh`.
+
+The browser dashboard provides session inspection, source configuration, phone access and push settings. Local plan cards, the desktop branch tree, sidebar and native completion notifications described above belong to the Electron app; the two interfaces are not identical.
 
 Useful environment variables:
 
@@ -37,6 +68,7 @@ Useful environment variables:
 | `CODEX_HOME` / `QODER_HOME` / `WORKBUDDY_HOME` / `DSH_HOME` | `~/.codex` … | data roots |
 | `DSH_HUB_URL` | `http://127.0.0.1:52749` | DSH Agent Workbench API |
 | `LOCAL_HUB_SOURCES` | `./sources.json` | custom source list |
+| `LOCAL_HUB_DATA_DIR` | `~/.local-hub` (standalone) | journal and external Agent data; the bundled desktop service uses `activity/` under Electron userData |
 
 ## Use it from your phone
 
@@ -117,12 +149,29 @@ five items still waiting for you — each with the same deep link. `POST /api/di
 | **DSH** | `/api/workbench/snapshot` of the running DSH Agent Workbench plugin, falling back to `~/.dsh/sessions/**/session*.jsonl.zstd` | agents, turns, team tasks |
 | **Codex** | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` + `~/.codex/sqlite/codex.db` (`local_thread_catalog`, `active_chat_turns`) | messages, tools, token usage |
 | **Qoder** | `~/.qoder-cn/projects/*/<sessionId>.jsonl` + `~/.qoder-cn/tasks/<id>/*.json` | messages, plan items |
-| **WorkBuddy** | `~/.workbuddy/workbuddy.db` (read-only) + `~/.workbuddy/traces/**/*.jsonl` | session metadata, token usage, live traces |
+| **WorkBuddy** | `~/.workbuddy/workbuddy.db` (read-only) + `projects/**/*.jsonl` + `traces/**/*.jsonl` | session metadata, conversation text, working notes, usage and traces |
 | **Custom** | anything you declare | whatever the file contains |
+| **External Agent** | reports to `POST /api/agents/ingest` | messages, status and explicit parent-child session links |
 
-SQLite is always opened with `readOnly: true`; JSONL is only read. Nothing on disk is modified.
+Source SQLite databases are opened with `readOnly: true`; source JSONL files are only read. The hub writes its own local state separately.
 
 ## Bring your own agent
+
+### Report messages and status
+
+Click **接入 Agent** in the desktop header to copy the endpoint and dedicated reporting key. Settings are also saved to `%APPDATA%/local-hub/agent-connection.json` on Windows. Read this file before each report because the desktop service port can change.
+
+From the repository directory:
+
+```sh
+node examples/report-agent.mjs examples/agent-payload.json
+```
+
+This writes a demonstration session. For real reports, replace the Agent, session and message IDs and increase `sequence` for every update to a session; retries reuse the same sequence. Accepted reports are persisted before the existing live channel updates workbenches, trees and history.
+
+The reporting key grants ingestion access, not general API access. It is shared by external Agents and intended for trusted integrations, without tenant isolation. An Agent needs a plugin, hook or bridge to send data; this endpoint does not automatically connect every installed tool. See the [protocol, limits and examples](docs/agent-integration.md).
+
+### Read files or another workbench
 
 Click **＋ source** in the page, or copy `examples/sources.example.json` to `sources.json` and edit it:
 
@@ -148,25 +197,44 @@ The **auto-detect** list looks for Claude Code, Cursor, Continue, Gemini CLI and
 |---|---|
 | `GET /api/sessions[?platform=&nocustom=1]` | normalized sessions + per-platform counts + `attention` |
 | `GET /api/session?platform=&id=` | one session with recent events |
+| `GET /api/tree[?platform=&nocustom=1]` | normalized source session tree; desktop overlays local plans |
 | `GET /api/attention` | only the sessions that need a human |
-| `GET /api/stream` | SSE `event: sessions`, pushed only when content changes |
+| `GET /api/stream` | SSE `sessions` snapshots and `activity` catch-up notifications |
+| `GET /api/events?after=<cursor>&epoch=<journal-id>` | incremental activity, cursor and retention-gap information |
+| `GET /api/agents/connection` | reporting protocol, path and key; follows normal hub authentication |
+| `POST /api/agents/ingest` | ingest external sessions, messages and status using the dedicated Bearer key |
 | `GET/POST/DELETE /api/sources` | manage custom sources |
 | `GET /api/detect` | candidate conversation folders |
 | `GET/POST /api/config`, `GET/POST /api/backup` | backup folder + snapshots of `sources.json` |
 
-## Safety model
+## Storage and access control
 
-- Binds `127.0.0.1` only — there is **no authentication**; do not expose it to a network.
-- Read-only by construction: SQLite `readOnly`, files opened for reading, remote hubs only `GET`.
-- Custom sources and backups write **only** `sources.json`, `config.json`, `backups/` inside the repo.
-- `sources.json`, `config.json` and `backups/` are git-ignored because they contain local paths.
+- Binds `127.0.0.1` by default. Local access can be tokenless; non-loopback binding requires `LOCAL_HUB_TOKEN`. Normal APIs accept Bearer / cookie authentication; ingestion uses a separate reporting key.
+- Platform databases and transcripts are read-only. The hub does not edit Agent conversations or send execution instructions.
+- Desktop IndexedDB stores plans, drafts, handwritten steps, review markers and read-message caches, migrating legacy localStorage data. Clearing application data removes these local records.
+- `activity.json` persists the activity journal and cursors; `external-agents.json` stores ingested content and its key. The bundled Windows desktop service defaults to `%APPDATA%/local-hub/activity/`.
+- `sources.json`, `config.json` and `backups/` hold source settings, push configuration and configuration backups and are git-ignored. Keep personal conversations, connection files and secrets out of commits.
+
+The stack is Node.js HTTP / SSE, platform adapters, Electron, plain JavaScript / CSS / SVG and IndexedDB. Snapshot hashes and message fingerprints detect changes; activity detail is read for changed sessions, and WorkBuddy transcripts support incremental reads. See [architecture](docs/observation-architecture.md), [activity catch-up](docs/live-activity.md) and [completion notifications](docs/completion-notifications.md) (Chinese).
 
 ## Limits
 
-- Not token-level streaming: platforms flush content when a message completes, so expect ~0.5–2 s latency.
-- WorkBuddy conversation text lives in its own database; only metadata, usage and traces are read.
-- Private formats drift between releases; unknown record types degrade to their raw name instead of breaking the page.
-- Full rebuild on every change (Qoder is the heaviest at ~0.75 s). Incremental per-platform rebuild is on the roadmap.
+- Not token-level streaming. Latency depends on source writes or reports and observation refresh; no fixed delivery latency is guaranteed.
+- Not a complete backup. Adapters have reading windows and the activity journal retains 5,000 events. Deleted or never-read source messages may be unavailable; retention gaps are reported.
+- Plan attribution uses observed records, not task semantics, and does not create branches in the original Agent.
+- Completion is not human acceptance, and an ended session is not necessarily completed. Native completion alerts require the app to keep running; restarting does not replay completion alerts for downtime.
+- Reported status is not a heartbeat. An external Agent that stops reporting retains its last status and timestamp. WorkBuddy text requires readable local transcripts; private format changes can affect parsing.
+- Large trees still have limits: spacing and offscreen rendering are handled, but all node DOM elements are created rather than fully virtualized.
+
+## Development checks
+
+```sh
+npm run check
+npm test
+npm run test:desktop
+```
+
+The first two run syntax and automated checks. Desktop tests require Electron dependencies and an available desktop environment.
 
 ## Roadmap
 
