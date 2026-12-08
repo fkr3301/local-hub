@@ -16,55 +16,62 @@
     </button>
     <aside id="panel" aria-label="工作观察台侧边栏">
       <header class="topbar">
-        <div>
+        <div class="topbar-title">
           <h1>工作观察台</h1>
           <p id="sync-state">正在连接本机观察服务…</p>
         </div>
         <div class="window-actions">
-          <button id="connect-agent" class="page-button" type="button" title="复制接入地址与专用上报密钥">接入 Agent</button>
-          <button id="page-button" class="page-button" type="button" aria-pressed="false">展开为页面</button>
+          <button id="connect-agent" class="page-button" type="button" title="复制接入地址与专用上报密钥">接入</button>
+          <button id="page-button" class="page-button" type="button" aria-pressed="false">页面</button>
           <button id="pin-button" class="icon-button" type="button" title="固定展开" aria-label="固定展开">钉</button>
           <button id="collapse-button" class="icon-button" type="button" title="收起" aria-label="收起">›</button>
           <button id="quit-button" class="icon-button" type="button" title="退出" aria-label="退出">×</button>
         </div>
       </header>
-      <button id="completion-banner" class="action-button" hidden></button>
-      <div id="service-banner" class="service-banner" hidden></div>
+      <div id="status-stack" class="status-stack">
+        <button id="completion-banner" class="status-banner completion" type="button" hidden></button>
+        <div id="service-banner" class="status-banner service" hidden></div>
+        <button id="change-notice" class="status-banner change" type="button" hidden></button>
+      </div>
       <nav class="filters" aria-label="查看范围">
         <button id="filter-attention" class="filter active" type="button">运行与关注</button>
         <button id="filter-all" class="filter" type="button">历史对话</button>
         <button id="filter-pending" class="filter" type="button">待我处理 · 0</button>
         <span id="summary-count" class="summary-count"></span>
       </nav>
-      <button id="change-notice" class="action-button" type="button" hidden></button>
+      <nav id="platform-strip" class="platform-strip" aria-label="工作台状态" hidden></nav>
       <main id="content">
         <section id="tree-view">
           <section id="workbench-overview" aria-label="各工作台运行总览" hidden></section>
           <div id="workbench-detail">
-          <div id="workbench-heading" hidden><button id="workbench-back" class="action-button" type="button">← 返回工作台总览</button><h2 id="workbench-title"></h2><p class="note">该工作台的全部会话、历史记录与分支</p></div>
-          <details id="activity-panel">
-            <summary>全局动态 <span id="activity-count"></span></summary>
-            <button id="activity-baseline" class="action-button" type="button" title="清除现有未读与待处理提示，保留手写事项及已处理标记，后续变化仍会提醒">将现有记录设为提醒基线</button>
-            <p id="activity-state" class="note">正在连接动态记录…</p>
-            <button id="activity-new" class="action-button" hidden>查看新消息</button>
-            <div id="activity-list"></div>
-            <button id="activity-more" class="action-button" hidden>显示更早动态</button>
-          </details>
-          <div id="activity-splitter" class="pane-splitter" role="separator" aria-orientation="horizontal" aria-label="拖动调整全局动态与主对话区域的高度，双击恢复默认" tabindex="0"></div>
-          <div id="history-browser" hidden>
-            <input id="history-search" type="search" placeholder="搜索历史标题、平台或摘要" aria-label="搜索历史对话">
-            <div id="history-count" class="note" aria-live="polite"></div>
-            <div id="history-list"></div>
-            <button id="history-more" class="action-button" type="button" hidden>显示更多会话</button>
-          </div>
-          <label class="root-label" for="root-picker">当前主会话 <span>完整展示其全部分支</span></label>
-          <select id="root-picker" aria-label="选择主会话"></select>
-          <button id="undo-delete" class="action-button" type="button" hidden></button>
-          <section id="source-branches"><div id="tree" class="tree"></div></section>
-          <div id="empty-state" class="empty-state" hidden>
-            <strong>暂时没有可显示的会话</strong>
-            <span>服务连接正常后，这里会自动更新。</span>
-          </div>
+            <div id="workbench-heading" hidden>
+              <button id="workbench-back" class="action-button" type="button">← 返回工作台总览</button>
+              <h2 id="workbench-title"></h2>
+              <p class="note">该工作台的全部会话、历史记录与分支</p>
+            </div>
+            <details id="activity-panel">
+              <summary>全局动态 <span id="activity-count"></span></summary>
+              <button id="activity-baseline" class="action-button" type="button" title="清除现有未读与待处理提示，保留手写事项及已处理标记，后续变化仍会提醒">将现有记录设为提醒基线</button>
+              <p id="activity-state" class="note">正在连接动态记录…</p>
+              <button id="activity-new" class="action-button" type="button" hidden>查看新消息</button>
+              <div id="activity-list"></div>
+              <button id="activity-more" class="action-button" type="button" hidden>显示更早动态</button>
+            </details>
+            <div id="activity-splitter" class="pane-splitter" role="separator" aria-orientation="horizontal" aria-label="拖动调整全局动态与主对话区域的高度，双击恢复默认" tabindex="0"></div>
+            <details id="history-browser">
+              <summary>历史对话 <span id="history-count" class="note" aria-live="polite"></span></summary>
+              <input id="history-search" type="search" placeholder="搜索历史标题、平台或摘要" aria-label="搜索历史对话">
+              <div id="history-list"></div>
+              <button id="history-more" class="action-button" type="button" hidden>显示更多会话</button>
+            </details>
+            <label class="root-label" for="root-picker">当前主会话 <span>完整展示其全部分支</span></label>
+            <select id="root-picker" aria-label="选择主会话"></select>
+            <button id="undo-delete" class="action-button" type="button" hidden></button>
+            <section id="source-branches"><div id="tree" class="tree"></div></section>
+            <div id="empty-state" class="empty-state" hidden>
+              <strong>暂时没有可显示的会话</strong>
+              <span>服务连接正常后，这里会自动更新。</span>
+            </div>
           </div>
         </section>
         <section id="detail-view" hidden>

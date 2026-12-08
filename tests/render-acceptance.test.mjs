@@ -259,3 +259,9 @@ test('saving a plan never claims the AI was told or started work', () => {
   assert.match(editor.textContent, /不会发送给 AI/)
   assert.match(editor.textContent, /只保存在本机/)
 })
+
+test('readable layout keeps cards at full size while full-tree view may shrink', () => {
+  const model = { width: 1200, height: 900 }
+  assert.equal(globalThis.branchFitScale(640, 700, model, false), 1)
+  assert.equal(globalThis.branchFitScale(640, 700, model, true), Math.min(1, (640 - 38) / 1200, (700 - 38) / 900))
+})

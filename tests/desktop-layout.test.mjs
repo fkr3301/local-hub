@@ -12,11 +12,11 @@ test('page mode fills work area and restoring returns the original sidebar bound
 })
 
 test('collapsed panel keeps its full native width and slides offscreen to expose the handle', () => {
-  assert.deepEqual(getPanelBounds(workArea, false), { x: 1872, y: 0, width: 560, height: 1040 })
+  assert.deepEqual(getPanelBounds(workArea, false), { x: 1872, y: 0, width: 640, height: 1040 })
 })
 
 test('expanded panel stays attached to the right edge and respects work area height', () => {
-  assert.deepEqual(getPanelBounds(workArea, true), { x: 1360, y: 0, width: 560, height: 1040 })
+  assert.deepEqual(getPanelBounds(workArea, true), { x: 1280, y: 0, width: 640, height: 1040 })
 })
 
 test('panel width never exceeds a narrow work area', () => {
@@ -29,7 +29,7 @@ test('slide interpolation keeps the native width stable while moving the panel',
   const to = getPanelBounds(workArea, true)
   assert.deepEqual(interpolateBounds(from, to, 0), from)
   assert.deepEqual(interpolateBounds(from, to, 1), to)
-  assert.deepEqual(interpolateBounds(from, to, 0.5), { x: 1616, y: 0, width: 560, height: 1040 })
+  assert.deepEqual(interpolateBounds(from, to, 0.5), { x: 1576, y: 0, width: 640, height: 1040 })
 })
 
 test('window opens on the display containing the cursor and falls back to primary', () => {

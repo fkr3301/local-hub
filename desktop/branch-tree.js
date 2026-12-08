@@ -45,6 +45,11 @@
   /** Layout for a platform-only tree, kept for the existing callers and tests. */
   function layout(root) { return buildModel({ ...root, kind: 'session' }, null) }
 
+  function branchFitScale(viewportWidth, viewportHeight, model, fitAll) {
+    if (!fitAll) return 1
+    return Math.min(1, (viewportWidth - 38) / model.width, (viewportHeight - 38) / model.height)
+  }
+
   const el = (tag, cls, text) => {
     const n = document.createElement(tag); n.className = cls
     if (text !== undefined) n.textContent = text
@@ -413,8 +418,7 @@
 
     fit() {
       if (!this.model || this.viewport.clientWidth === 0 || this.viewport.clientHeight === 0) return
-      this.scale = Math.min(1, (this.viewport.clientWidth - 38) / this.model.width, (this.viewport.clientHeight - 38) / this.model.height)
-      if (!this.fitAll) this.scale = Math.max(.65, this.scale)
+      this.scale = branchFitScale(this.viewport.clientWidth, this.viewport.clientHeight, this.model, this.fitAll)
       this.x = this.fitAll ? (this.viewport.clientWidth - this.model.width * this.scale) / 2 : Math.max(20, (this.viewport.clientWidth - this.model.width * this.scale) / 2)
       this.y = this.fitAll ? (this.viewport.clientHeight - this.model.height * this.scale) / 2 : this.viewport.clientHeight / 2 - (this.model.nodes[0].y + H / 2) * this.scale
       this.draw()
@@ -454,5 +458,6 @@
     scope.BranchTree = BranchTree
     scope.layoutBranches = layout
     scope.buildBranchModel = buildModel
+    scope.branchFitScale = branchFitScale
   }
 })()

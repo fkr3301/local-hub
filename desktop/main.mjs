@@ -241,22 +241,23 @@ async function ensureHub() {
 
   const existingUrl = 'http://127.0.0.1:7801'
   const existingToken = (process.env.LOCAL_HUB_TOKEN ?? '').trim()
+  const existingTimeout = 5000
   try {
     const response = await fetch(`${existingUrl}/api/health`, {
       headers: existingToken === '' ? {} : { authorization: `Bearer ${existingToken}` },
-      signal: AbortSignal.timeout(1200),
+      signal: AbortSignal.timeout(existingTimeout),
     })
     if (response.ok) {
       const treeResponse = await fetch(`${existingUrl}/api/tree?nocustom=1`, {
         headers: existingToken === '' ? {} : { authorization: `Bearer ${existingToken}` },
-        signal: AbortSignal.timeout(1200),
+        signal: AbortSignal.timeout(existingTimeout),
       })
       if (!treeResponse.ok) throw new Error('现有观察服务不支持会话树接口')
       const eventsResponse = await fetch(existingUrl+'/api/events', {
         headers: existingToken === '' ? {} : { authorization: 'Bearer '+existingToken },
-        signal: AbortSignal.timeout(1200),
+        signal: AbortSignal.timeout(existingTimeout),
       })
-      const connectionResponse=await fetch(existingUrl+'/api/agents/connection',{headers:existingToken===''?{}:{authorization:'Bearer '+existingToken},signal:AbortSignal.timeout(1200)})
+      const connectionResponse=await fetch(existingUrl+'/api/agents/connection',{headers:existingToken===''?{}:{authorization:'Bearer '+existingToken},signal:AbortSignal.timeout(existingTimeout)})
       if(!connectionResponse.ok)throw new Error('现有服务不支持通用接入')
       if(!eventsResponse.ok)throw new Error('现有服务不支持动态补齐接口')
       const eventsPage=await eventsResponse.json()

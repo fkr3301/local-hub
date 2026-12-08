@@ -57,9 +57,9 @@ new window.PaneSplitter({
   store: observationStore,
   name: 'activity',
   variable: '--activity-height',
-  fallback: 340,
+  fallback: 220,
   min: 120,
-  reserve: 240,
+  reserve: 320,
 })
 function allNodes() {
   const nodes = []
@@ -193,6 +193,41 @@ function openWorkbench(platform) {
   renderTree();content.scrollTop=0
 }
 document.querySelector('#workbench-back').addEventListener('click',()=>{setFilter('attention');content.scrollTop=0})
+function compactText(value, limit = 84) {
+  return String(value || '').replace(/[`*_#>\[\]]/g, '').replace(/\s+/g, ' ').trim().slice(0, limit)
+}
+
+function platformMetrics(platform, nodes) {
+  const own = nodes.filter(n => n.platform === platform.id)
+  return {
+    own,
+    running: own.filter(n => n.status === 'running').length,
+    pending: own.filter(n => taskLedger.info(n).pending).length,
+    attention: own.filter(n => n.attention).length,
+  }
+}
+
+function renderPlatformStrip(nodes) {
+  const strip = document.querySelector('#platform-strip')
+  strip.hidden = !state.window.pageMode
+  const buttons = state.snapshot.platforms.map(platform => {
+    const metrics = platformMetrics(platform, nodes)
+    const button = element('button', 'platform-pill')
+    button.type = 'button'
+    button.dataset.platform = platform.id
+    button.classList.toggle('active', state.focusPlatform === platform.id)
+    button.append(
+      element('strong', '', platform.label),
+      element('span', 'platform-pill-metric running', `${metrics.running} 运行`),
+      element('span', 'platform-pill-metric pending', `${metrics.pending} 待处理`),
+      element('span', 'platform-pill-metric attention', `${metrics.attention} 关注`),
+    )
+    button.addEventListener('click', () => openWorkbench(platform))
+    return button
+  })
+  strip.replaceChildren(...buttons)
+}
+
 function renderWorkbenches(nodes) {
   const overview=state.filter==='attention' && !state.focusPlatform
   document.querySelector('#workbench-overview').hidden=!overview
@@ -200,22 +235,32 @@ function renderWorkbenches(nodes) {
   document.querySelector('#workbench-heading').hidden=!state.focusPlatform
   const focused=state.snapshot.platforms.find(p=>p.id===state.focusPlatform)
   document.querySelector('#workbench-title').textContent=focused ? focused.label+' 工作台' : ''
+  renderPlatformStrip(nodes)
   if(!overview)return
   detailView.hidden=true;content.classList.remove('has-detail')
   const cards=state.snapshot.platforms.map(platform=>{
-    const own=nodes.filter(n=>n.platform===platform.id)
-    const running=own.filter(n=>n.status==='running').length, pending=own.filter(n=>taskLedger.info(n).pending).length
-    const attention=own.filter(n=>n.attention).length
+    const { own, running, pending, attention }=platformMetrics(platform, nodes)
     const card=element('button','workbench-card');card.type='button';card.dataset.platform=platform.id
-    card.append(element('span','workbench-name',platform.label),element('span','workbench-counts',running+' 运行中 · '+pending+' 待我处理 · '+attention+' 需关注'))
-    const recent=[...own].sort((a,b)=>Number(b.status==='running')-Number(a.status==='running') || (b.updatedAt||0)-(a.updatedAt||0)).slice(0,3)
+    const head=element('span','workbench-head')
+    head.append(element('span','workbench-name',platform.label),element('span','workbench-total',`${own.length} 个会话`),element('span','workbench-arrow','›'))
+    const counts=element('span','workbench-counts')
+    counts.append(
+      element('span','workbench-metric running',`${running} 运行中`),
+      element('span','workbench-metric pending',`${pending} 待我处理`),
+      element('span','workbench-metric attention',`${attention} 需关注`),
+    )
+    card.append(head,counts)
+    const recent=[...own].sort((a,b)=>Number(b.status==='running')-Number(a.status==='running') || (b.updatedAt||0)-(a.updatedAt||0)).slice(0,2)
     for(const node of recent){
       const preview=element('span','workbench-preview')
-      preview.append(element('strong','',node.title||'未命名会话'),element('span','',taskLedger.info(node).label+' · '+(node.summary?.assistant?.text||node.summary?.user?.text||'暂无正文摘要').slice(0,105)))
+      const status=element('i',`workbench-status ${statusLabels[node.status] ? node.status : 'neutral'}`)
+      const body=element('span','workbench-preview-body')
+      body.append(element('strong','',node.title||'未命名会话'),element('span','',`${taskLedger.info(node).label} · ${compactText(node.summary?.assistant?.text||node.summary?.user?.text)||'暂无正文摘要'}`))
+      preview.append(status,body)
       card.append(preview)
     }
-    if(!own.length)card.append(element('span','workbench-preview',platform.available===false?'暂未连接，连接后自动显示':'暂无已读取会话'))
-    card.append(element('span','workbench-open','展开工作台 · 全部 '+own.length+' 个会话 →'))
+    if(!own.length)card.append(element('span','workbench-preview empty',platform.available===false?'暂未连接，连接后自动显示':'暂无已读取会话'))
+    card.append(element('span','workbench-open','查看全部会话 →'))
     card.addEventListener('click',()=>openWorkbench(platform));return card
   })
   const host=document.querySelector('#workbench-overview')
@@ -514,11 +559,13 @@ function renderDetail(detail) {
   const article = document.querySelector('#detail')
   const session = detail.session ?? {}
   article.replaceChildren()
-  article.append(element('h2', '', session.title ?? '未命名会话'))
+  const header = element('header', 'detail-header')
+  header.append(element('h2', '', session.title ?? '未命名会话'))
   const sub = element('div', 'detail-sub')
   sub.append(badge(session.status))
   sub.append(document.createTextNode(` ${session.platform ?? ''} · 更新于 ${formatTime(session.updatedAt)}`))
-  article.append(sub)
+  header.append(sub)
+  article.append(header)
 
   const detailNode = allNodes().find(n => nodeKey(n) === nodeKey(detail.session || {}))
   if (detailNode?.orphanReason) article.append(element('p','note','孤儿会话：原父节点 ' + detailNode.originalParentKey))
@@ -648,12 +695,13 @@ function renderWindowState() {
   document.body.classList.toggle('collapsed', !state.window.expanded)
   document.body.classList.toggle('page-mode', Boolean(state.window.pageMode))
   const pageButton = document.querySelector('#page-button')
-  pageButton.textContent = state.window.pageMode ? '恢复侧栏' : '展开为页面'
+  pageButton.textContent = state.window.pageMode ? '恢复侧栏' : '页面'
   pageButton.setAttribute('aria-pressed', String(Boolean(state.window.pageMode)))
   pinButton.disabled = Boolean(state.window.pageMode)
   pinButton.classList.toggle('active', state.window.pinned)
   pinButton.textContent = state.window.pinned ? '固' : '钉'
   pinButton.title = state.window.pinned ? '取消固定' : '固定展开'
+  if (state.snapshot) renderPlatformStrip(allNodes())
 }
 
 function setFilter(filter) {
@@ -680,7 +728,15 @@ document.querySelector('#back-button').addEventListener('click', () => {
   content.scrollTop = state.treeScroll
 })
 document.querySelector('#collapse-button').addEventListener('click', () => window.desktopApi.collapse())
-document.querySelector('#page-button').addEventListener('click', () => window.desktopApi.setPageMode(!state.window.pageMode))
+document.querySelector('#page-button').addEventListener('click', () => {
+  if (state.window.pageMode) {
+    window.desktopApi.setPageMode(false)
+    return
+  }
+  const firstPlatform = state.snapshot?.platforms.find(platform => platform.sessions.length)
+  if (firstPlatform && !state.focusPlatform) openWorkbench(firstPlatform)
+  else window.desktopApi.setPageMode(true)
+})
 document.querySelector('#connect-agent').addEventListener('click',async()=>{try{const info=await window.desktopApi.copyAgentConnection();serviceBanner.hidden=false;serviceBanner.textContent='接入配置已复制。地址：'+info.url+'；配置文件：'+info.file}catch(error){serviceBanner.hidden=false;serviceBanner.textContent='无法获取接入配置：'+error.message}})
 document.querySelector('#quit-button').addEventListener('click', () => window.desktopApi.quit())
 pinButton.addEventListener('click', () => window.desktopApi.setPinned(!state.window.pinned))

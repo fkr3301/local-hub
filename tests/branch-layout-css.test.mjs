@@ -121,3 +121,26 @@ test('the splitter module is loaded before the app wires it up', () => {
     'the module must exist before sidebar.js uses it',
   )
 })
+
+test('history stays collapsed until the user opens it', () => {
+  assert.match(html, /<details id="history-browser">/)
+  assert.match(html, /<summary>历史对话/)
+})
+
+test('status notices share one prioritized stack', () => {
+  assert.match(html, /<div id="status-stack" class="status-stack">/)
+  assert.match(css, /#status-stack:has\(#service-banner:not\(\[hidden\]\)\) #completion-banner/)
+  assert.match(css, /#status-stack:has\(#completion-banner:not\(\[hidden\]\)\) #change-notice/)
+})
+
+test('page mode exposes a compact workbench strip above the tree', () => {
+  assert.match(html, /<nav id="platform-strip" class="platform-strip"[^>]*hidden>/)
+  assert.match(css, /body\.page-mode #platform-strip/)
+})
+
+test('small interface text never drops below eleven pixels', () => {
+  for (const selector of ['.node-meta', '.bt-card-meta', '.chip-meta', '.bt-hint', '.badge', '.event-meta']) {
+    const declaration = Object.fromEntries(declarationsFor(selector))
+    assert.equal(declaration['font-size'], '11px', `${selector} must remain readable`)
+  }
+})
